@@ -6,11 +6,11 @@ Dellivery NDR rescue, India AI Open round 2. Work in progress.
 
 | area | state |
 |---|---|
-| date resolver | in progress |
-| pii tokeniser | in progress |
-| state machine, policy | in progress |
-| postgres schema, intents | in progress |
-| eval endpoints | stubs only, no agent behind them yet |
+| date resolver | done, tested (en, hinglish, hindi, tamil) |
+| pii tokeniser, prompt guard, log scrubbing | done, tested |
+| state machine, policy engine | done, tested |
+| postgres schema, intents, locking | done, tested against real postgres |
+| eval endpoints | contract stubs only, no agent behind them |
 | tms adapter | blocked, needs the tms docs, nothing guessed |
 | discovery doc | blocked, written from the transcript after the tms docs |
 | ops console, auth | not started |
@@ -20,7 +20,10 @@ Dellivery NDR rescue, India AI Open round 2. Work in progress.
 needs a local postgres (the concurrency tests use real row locks).
 
     createdb ndr_test
-    DATABASE_URL=postgresql://ndr:ndr@localhost:5432/ndr_test pytest
+    DATABASE_URL=postgresql://ndr:ndr@localhost:5432/ndr_test REQUIRE_DB=1 pytest
+
+without a database the db tests skip; `REQUIRE_DB=1` makes that a failure instead. to also check the
+date resolver against the 300 sample conversations, set `NDR_PACK_DIR` to the unzipped pilot pack.
 
 ## ai usage log
 
@@ -30,3 +33,9 @@ what the owner decided. the owner must read and be able to explain every file be
 
 | date | module | claude's part | owner's part |
 |---|---|---|---|
+| 2026-12-21 | app/dates.py | first version and tests | chose the window, sunday and negation rules from the brief |
+| 2026-12-21 | app/pii.py, app/llm_input.py | first version and tests | chose to tokenise and to say the residual exposure out loud |
+| 2026-12-21 | app/states.py, app/policy.py | first version and tests | chose rto confirmation, stop behaviour, fixed replies |
+| 2026-12-21 | migrations, app/repo.py | first version and tests | chose intent id as idempotency key, one open intent per case |
+| 2026-12-21 | app/eval_api.py, app/main.py | stub and contract tests | fixed contract came from the brief |
+| 2026-12-21 | ARCHITECTURE.md | draft | to review and edit before submission |
