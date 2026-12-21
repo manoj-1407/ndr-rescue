@@ -1,0 +1,11 @@
+[project]
+name = "ndr-rescue"
+version = "0.0.1"
+requires-python = ">=3.11"
+dependencies = ["fastapi", "pydantic>=2", "psycopg[binary]>=3.1", "uvicorn"]
+
+[project.optional-dependencies]
+dev = ["pytest", "httpx"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
