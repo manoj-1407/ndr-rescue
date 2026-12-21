@@ -1,8 +1,9 @@
-# schema and design review (v2 proposal)
+# schema and design review (v3 proposal)
 
 status: revised proposal, nothing built from it. the code is still the first slice (7 commits, 331
-tests). tms-specific fields stay absent until the tms docs exist. v1 of this document is in git
-history (commit 0332f44); this version answers the review of v1 point by point.
+tests). tms-specific fields stay absent until the tms docs exist. v1 and v2 are in git history
+(0332f44, 3da0521); v3 answers the second review: the stop guarantee is restated in terms of what the
+customer can see, and unset business settings now fail closed.
 
 tags: **mandatory** (the brief asks), **necessary** (needed to make a mandatory feature reliable),
 **optional** (only after the rest).
@@ -13,18 +14,18 @@ tags: **mandatory** (the brief asks), **necessary** (needed to make a mandatory 
 |---|---|---|
 | A. immutable events vs personal data | events hold references and enumerations only; raw text lives in purgeable tables | 5 |
 | B. inconclusive read-back | three read-back outcomes and a `needs_review` path; retry only inside a known idempotency window | 6 |
-| C. stop vs outbound dispatch | outbound messages become durable intents with a dispatch protocol; the guarantee is stated precisely | 7 |
+| C. stop vs outbound dispatch | outbound messages become durable intents with a dispatch protocol; the guarantee is stated on customer-visible release, not on row insertion (v3) | 7 |
 | D. customer statement vs model inference | the three lanes are now customer, us, tms; inference is no longer in the customer lane | 5 |
 | E. evaluator awb to attempt | deterministic rule, recorded in an event, ambiguity returns an error | 8 |
 | F. metric semantics | attempted, accepted, delivered, reached, verified recovery are separate | 10 |
-| G. guessed business rules | no defaults in code; each is explicit config, unset means off and is reported | 9 |
+| G. guessed business rules | no defaults in code; each is explicit config; unset fails closed for the actions that need it (v3) | 9 |
 | credential tests | rotation, recovery and retention tests added | 4, 12 |
 
 where i partly differ from the review, and why:
 
-- on C the guarantee can be absolute for our own web chat channel and for the evaluator replies,
-  because sending there is a database insert under the case lock. the unavoidable window exists only
-  for an external channel (voice, or a third-party messaging api), so the doc states both.
+- on C v2 claimed the guarantee was complete for web chat because sending is a row insert. that was wrong:
+  an inserted reply can still be fetched after stop commits. v3 defines a release step and states the
+  guarantee on release. the doc keeps two unavoidable windows and says so (section 7).
 - on A a hash of the message text adds little: short messages ("yes", "stop") are guessable and
   addresses are not worth hashing. a message id reference is enough and stays meaningful after the text
   is purged.
@@ -59,7 +60,8 @@ corrections to my own v0:
 | 7 | case unique on `(tenant, awb)` | unique on `(tenant, awb, attempt_no)` plus one open case per awb (section 8) |
 | 8 | no timestamps for metrics | contacted, reached, resolved timestamps on the case (section 10) |
 | 9 | `policy.py` hard-codes a 2h reminder and 4h escalation | configuration object, no defaults (section 9) |
-| 10 | `record_outbound` records a send but nothing models dispatch | outbound message intents (section 7) |
+| 10 | `record_outbound` records a send but nothing models dispatch or release | outbound message intents and a release step (section 7) |
+| 11 | `policy.py` treats an unset maximum attempts as unlimited, and a v0 test asserts it | fail closed: block the reschedule and escalate (section 9); that test is rewritten in increment 2 |
 
 ## 3. tenancy
 
@@ -95,7 +97,7 @@ tests: round trip; tamper detection; wrong-tenant ciphertext fails; rotation (ol
 principle: **the audit log is immutable, so it never holds raw customer text or personal data.**
 
 - `conversations`: one per case in the pilot (`channel`: web_chat, eval, later voice). its id is the evaluator's `conversation_id`, independent of the case id.
-- `messages`: what was actually said, in order. `direction`, `author` (customer, agent, operator), `text`, detected language, `reply_key` (agent messages), unique `(conversation_id, seq)`. **the only place raw text lives.** `text` is nullable with `text_purged_at`: purging keeps the row (seq, author, time, reply key) and drops the text, so event references stay valid.
+- `messages`: what was actually said, in order. `direction`, `author` (customer, agent, operator), `text`, detected language, `reply_key` (agent messages), for outbound `released_at` and `withheld_at` (section 7), unique `(conversation_id, seq)`. **the only place raw text lives.** `text` is nullable with `text_purged_at`: purging keeps the row (seq, author, time, reply key) and drops the text, so event references stay valid.
 - `events`: append-only, enforced by trigger. payloads come from an allow-list per event kind, validated by a model per kind (unknown keys are rejected). they may hold: ids and references (message id, intent id, job id), enumerations, rule identifiers, confidence, counts, state names, field names that were present (for example `["line1","landmark"]`), tms operation reference, status codes, read-back verdict. they may not hold free text, an address, a phone number or a pincode.
 - enforcement is by test as well as by code: end-to-end flows run with a seeded phone, name and address, then every event payload is scanned with the existing `pii.find_leaks` and for digit runs.
 - `intents.payload` has to carry the address for an address update, and must stay immutable while the write is live (a retry must be byte-identical). a trigger therefore forbids any update of `payload` except replacing it with a redaction marker, and only once the intent is `confirmed`, `failed`, `superseded` or `cancelled`.
@@ -153,25 +155,63 @@ committed: the transactional outbox idea ([microservices.io](https://microservic
 that page lists the drawback that a relay can deliver twice, so consumers must be idempotent. ours is, through
 the key and the read-before-retry rule.
 
-## 7. outbound messages and stop
+## 7. outbound messages, stop, and what the customer can see
 
-two kinds of send:
+the guarantee is defined on **customer-visible release**, not on a database insert. an inserted reply can
+still be fetched after stop commits, so insertion proves nothing about what the customer sees.
 
-- **replies** to an inbound message (including every evaluator reply). produced synchronously while handling that message under the case lock: opt-out check, decision and the message insert happen atomically. no gap.
-- **initiated sends** (first contact, reminder, operator message). these go through a dispatch protocol.
+terms for an outbound message:
 
-`outbound_messages`: `id`, `tenant_id`, `case_id`, `conversation_id`, `kind` (first_contact, reminder, reply, operator), `reply_key`, `status`, `queued_at`, `dispatch_started_at`, `accepted_at`, `delivered_at`, `failed_at`, `cancelled_at`, `attempts`, `last_error`. no message text here; rendered text goes to `messages` when the channel accepts it.
+| term | meaning |
+|---|---|
+| created | the row exists |
+| accepted | the channel took it (web chat: stored, not yet visible) |
+| released | the customer can now see it: served to the web chat client, returned in an evaluator response, or accepted by an external provider. `released_at` is the boundary |
+| withheld | created but never released because the customer opted out. `withheld_at` |
 
-status: `queued -> dispatching -> accepted -> delivered | failed`; `queued -> cancelled`.
+**one door.** a message becomes visible only through a single `release(tenant, conversation)` function. under
+the case row lock it does this:
 
-protocol:
+- if the case is not opted out: mark every unreleased outbound message `released` with `released_at = now()` and return them.
+- if the case is opted out: mark every unreleased outbound message `withheld`, except one opt-out acknowledgement, and return only that acknowledgement.
 
-1. creating an outbound message happens under the case lock and refuses if `opted_out`.
-2. stop commits under the same lock: sets `opted_out` and `opted_out_at`, and cancels every outbound message still `queued`, in one transaction.
-3. a dispatcher claims a message and, under the case lock, re-checks `opted_out` and `status = queued`, marks it `dispatching` with `dispatch_started_at`, and commits. no lock is held across the channel call.
-4. the channel call happens. the result is recorded afterwards.
+the web chat client's fetch calls `release`. the evaluator handler calls it as the last step of the same
+transaction that made the decision, and its http response carries exactly what `release` returned (the commit
+is the release point). any later push mechanism (sse, websocket) must use the same function. nothing else
+reads outbound messages to a customer.
 
-guarantee: **no message begins dispatch after a stop has committed.** for our own web chat, "accepted" is a row insert made inside step 3's transaction, so the guarantee is complete: nothing reaches the customer after stop. for an external channel there is one unavoidable window: a message that entered `dispatching` before stop committed may still be delivered. the stop event lists any such in-flight messages, and `dispatch_started_at` versus `opted_out_at` lets an audit prove which side of the line each send fell on. the system does not claim to recall a message already handed to an external provider.
+**stop**, in one transaction under the case lock: set `opted_out` and `opted_out_at`; cancel every outbound
+intent still `queued`; mark every `accepted` but unreleased message `withheld`; list any message already
+`dispatching` in the stop event. unread replies created before the stop therefore never appear afterwards.
+at most one `opt_out_ack` message per case (partial unique index).
+
+**initiated sends** (first contact, reminder, operator message) go through `outbound_messages`
+(`id`, `tenant_id`, `case_id`, `conversation_id`, `kind`, `reply_key`, `status`, `queued_at`,
+`dispatch_started_at`, `accepted_at`, `released_at`, `failed_at`, `cancelled_at`, `attempts`, `last_error`; no
+text here):
+
+1. creating one happens under the case lock and refuses if `opted_out`.
+2. a dispatcher claims it and, under the case lock, re-checks `opted_out` and `status = queued`, marks it `dispatching`, commits. no lock is held across a channel call.
+3. for web chat, "accepted" stores the rendered message unreleased; release happens at the next fetch, through the one door. for an external channel, the provider accepting it is the release.
+
+status: `queued -> dispatching -> accepted -> released | withheld | failed`; `queued -> cancelled`.
+
+**the guarantee, precisely:** after stop commits, no outbound message has `released_at` later than `opted_out_at`,
+except one opt-out acknowledgement. any message not yet released is withheld. what the guarantee does not cover:
+
+1. messages released before stop committed stay visible as history. they cannot be unsent; the console shows them as already exposed, and `released_at` against `opted_out_at` proves which side of the line each one fell on.
+2. a reply released a moment before stop may reach the screen after the customer typed stop. that crossing is the customer's own concurrency and is indistinguishable from a message sent while they were typing.
+3. external channels only: a message already `dispatching` when stop committed may still be delivered by the provider. we do not claim to recall it.
+
+tests, all on real postgres with threads and a barrier:
+
+- reply created, stop commits, client fetches: only the acknowledgement is returned, the reply is withheld, and no later fetch ever returns it.
+- fetch then stop: the reply is released, and its `released_at` is before `opted_out_at`.
+- fetch and stop at the same instant, 40 rounds: in every round no non-acknowledgement message has `released_at > opted_out_at`.
+- evaluator message handler and stop at the same instant, 40 rounds: either a reply released before stop, or a suppressed reply; never a reply released after stop.
+- a queued reminder and stop together: the reminder is cancelled or never begins dispatch.
+- repeat stop: still one acknowledgement.
+- removing the lock or the opt-out check inside `release` makes the race tests fail.
 
 ## 8. case identity and evaluator resolution
 
@@ -188,22 +228,35 @@ unresolved: what the evaluator expects when the only matching case is already te
 
 ## 9. configuration for unresolved business rules
 
-no business number is hard-coded. these live in `tenant_settings` (or environment for now), nullable. **unset means the feature is off and the app reports it on startup and on the console**, rather than using a default.
+no business number is hard-coded. settings live in `tenant_settings` (or the environment for now) and are
+nullable. **unset never means "proceed without the constraint".** each setting has a class that decides what
+the system does when it is missing:
 
-| setting | source of truth | unset behaviour |
+- **A, blocks the action that depends on it.** the action is not executed; the case asks the customer for a different choice or escalates; an event `config_missing` (setting name, enumerated) is written; the console shows the missing setting.
+- **B, blocks startup in production** (`APP_ENV=production`). the process refuses to boot and names the setting. development and tests set values through fixtures.
+- **C, degrades loudly.** the system runs, `/healthz` reports `config_incomplete` with the setting names, and the console shows a banner and the count of cases affected.
+- **D, safe by construction.** the unset behaviour is already the conservative one.
+
+| setting | class | unset behaviour |
 |---|---|---|
-| reminder wait | dellivery (not in the brief) | no automatic reminder |
-| escalation wait after reminder | dellivery | no automatic escalation |
-| slot start and end hours | dellivery or tms | today's slot is not checked for having passed |
-| maximum attempts | dellivery or tms | not enforced |
-| tms idempotency window | tms docs | no automatic retry after an "absent" read-back |
-| message retention days | dellivery / legal | no automatic purge |
-| credential retention days | us | no automatic purge |
-| human to agent hand-back | dellivery | not allowed (no `escalated -> collecting` edge) |
+| maximum attempts | A | a reschedule cannot be validated, so it is not proposed or written. the case escalates with reason `config_missing:max_attempts`. rto and opt-out never depend on it. whether address update or prepaid cause an extra attempt depends on tms behaviour; until the docs say they do not, they are treated as dependent too |
+| slot start and end hours | A | only a request for today depends on it (a future day needs no hour check, the three slots are enumerated). a same-day request is not proposed; the customer is asked for tomorrow or later, and `config_missing:slot_hours` is recorded |
+| message retention days | B | refuse to start in production: raw text would be kept without a decision |
+| credential retention days | B | refuse to start in production |
+| reminder wait | C | no automatic reminder, so silent customers would sit unnoticed. health reports it, and the console counts cases waiting with no follow-up scheduled |
+| escalation wait after reminder | C | same |
+| tms idempotency window | D | no automatic retry after an "absent" read-back, the case goes to `needs_review` |
+| human to agent hand-back | D | not allowed (no `escalated -> collecting` edge) |
 
-the first four are also **questions for dellivery**, and the discovery document should list them as
-open assumptions to confirm with the client, as a deployed engineer would. tests pass explicit values
-through fixtures; there are no defaults to rely on. `policy.py` changes from constants to a config argument.
+the reminder and escalation waits, slot hours and maximum attempts are also **questions for dellivery**, and the
+discovery document lists them as open assumptions to confirm with the client. a deploy checklist in the readme
+lists every setting that must be set before the evaluator or a client touches the system.
+
+consequences for the code: `policy.py` changes from constants to a config argument. its decisions gain a
+`config_present` check in the trace, and the rules for reschedule return an escalation or clarification when a
+required setting is unset. the v0 test that asserts "no maximum attempts means unlimited" is rewritten to assert
+the block, and each class gets tests: unset blocks, set allows, and the boundary (last allowed attempt, slot
+already passed).
 
 how a customer reaches the web chat (a signed per-case link is the simple answer) is a channel decision and
 deferred; it is not part of the schema.
@@ -216,9 +269,10 @@ separate facts, kept apart in storage and in the console:
 |---|---|---|
 | message attempted | outbound intent created | `outbound_messages.queued_at` |
 | message accepted | the channel took it | `accepted_at` |
-| message delivered | a receipt exists (only where the channel gives one) | `delivered_at` |
+| message released | the customer can see it (see section 7) | `released_at` |
+| message delivered or read | a receipt exists (only where the channel gives one) | optional, later |
 | customer reached | at least one inbound customer message | first inbound `messages` row, `cases.reached_at` |
-| contacted | first outbound accepted | `cases.contacted_at` |
+| contacted | first outbound **released**, or accepted by an external provider. a withheld message is not contact | `cases.contacted_at` |
 | resolved | case in `resolved` or `rto_confirmed` | `cases.resolved_at`, plus `resolution_source` |
 | rescued | a reattempt, address update or prepaid intent `confirmed` by a tms read-back | intent `confirmed` with read-back evidence |
 | resolved by operator | a human closed it, without tms verification | `resolution_source = operator`; never counted as rescued |
@@ -257,6 +311,7 @@ needs the tms docs or the full brief:
 5. the exact name of the env flag enabling the eval endpoints (`ENABLE_EVAL_ENDPOINTS` is my guess).
 6. what the evaluator expects when the only matching case is terminal.
 7. does the web channel give delivery receipts? (it does not unless we build one.)
+8. whether the tms treats an address update or a prepaid switch as creating a new delivery attempt (decides the maximum-attempts dependency in section 9).
 
 needs your decision or dellivery's: every row in section 9, plus hosting and budget.
 
@@ -265,11 +320,11 @@ needs your decision or dellivery's: every row in section 9, plus hosting and bud
 small increments, each with tests and its own commit, none touching the tms:
 
 1. `0002` tenancy: composite keys, tenant argument on every repo function, cross-tenant matrix test.
-2. configuration object with no defaults; `policy.py` takes it; startup report of unset settings.
-3. conversations and messages (purgeable text); event kinds with allow-listed payload models; the personal-data scan test; `purge_personal_data` and its tests.
+2. configuration object with no defaults and the four classes in section 9; `policy.py` takes it and fails closed on unset maximum attempts and slot hours; the startup refusal for class B; `/healthz` reporting for class C; the v0 test flipped.
+3. conversations and messages (purgeable text, `released_at` and `withheld_at`); event kinds with allow-listed payload models; the personal-data scan test; `purge_personal_data` and its tests.
 4. credential encryption module and tenant columns, with the tests in section 4.
 5. scheduled jobs: lease, dedupe, backoff, crash recovery; remove `claim_next_intent`.
-6. outbound message intents and the dispatch protocol, with the stop races: stop vs queued reminder, stop vs dispatching, and the evidence that no dispatch starts after stop.
+6. outbound message intents, the single `release` function and the dispatch protocol, with every race test listed in section 7: reply then stop then fetch, fetch against stop, evaluator handler against stop, queued reminder against stop, and the lock-removed mutation checks.
 7. intent payload immutability with the redaction exception; the read-back handler with the three outcomes, against a fake `TmsPort` (no real endpoints, no guessed fields); `needs_review`.
 8. service layer behind the evaluator routes, still with the stub model; awb to attempt resolution against the fake port.
 9. ci: tests, migrations on a fresh database, evaluator contract tests, secret scanning.
