@@ -1,210 +1,278 @@
-# schema and design review (v1 proposal)
+# schema and design review (v2 proposal)
 
-status: proposal for review. no code has changed since the first slice (7 commits, 331 tests). nothing
-here is built until it is approved. tms-specific fields are deliberately absent: they stay behind an
-adapter until the tms docs exist.
+status: revised proposal, nothing built from it. the code is still the first slice (7 commits, 331
+tests). tms-specific fields stay absent until the tms docs exist. v1 of this document is in git
+history (commit 0332f44); this version answers the review of v1 point by point.
 
-tags used below: **mandatory** (the brief asks), **necessary** (needed to make a mandatory feature
-reliable), **optional** (differentiation, only after the rest).
+tags: **mandatory** (the brief asks), **necessary** (needed to make a mandatory feature reliable),
+**optional** (only after the rest).
+
+## 0. what changed from v1
+
+| review point | resolution | where |
+|---|---|---|
+| A. immutable events vs personal data | events hold references and enumerations only; raw text lives in purgeable tables | 5 |
+| B. inconclusive read-back | three read-back outcomes and a `needs_review` path; retry only inside a known idempotency window | 6 |
+| C. stop vs outbound dispatch | outbound messages become durable intents with a dispatch protocol; the guarantee is stated precisely | 7 |
+| D. customer statement vs model inference | the three lanes are now customer, us, tms; inference is no longer in the customer lane | 5 |
+| E. evaluator awb to attempt | deterministic rule, recorded in an event, ambiguity returns an error | 8 |
+| F. metric semantics | attempted, accepted, delivered, reached, verified recovery are separate | 10 |
+| G. guessed business rules | no defaults in code; each is explicit config, unset means off and is reported | 9 |
+| credential tests | rotation, recovery and retention tests added | 4, 12 |
+
+where i partly differ from the review, and why:
+
+- on C the guarantee can be absolute for our own web chat channel and for the evaluator replies,
+  because sending there is a database insert under the case lock. the unavoidable window exists only
+  for an external channel (voice, or a third-party messaging api), so the doc states both.
+- on A a hash of the message text adds little: short messages ("yes", "stop") are guessable and
+  addresses are not worth hashing. a message id reference is enough and stays meaningful after the text
+  is purged.
+- on B the evaluator's lost-response test is the "present" case (the write succeeded, the response was
+  lost), so being conservative on "absent" does not cost points there.
 
 ## 1. what is locked now and what waits
 
-locked in this design (expensive to change later):
+locked here (expensive to change later): tenancy; case identity; conversations, messages and the
+event log; outbound message intents; write intents and crash recovery; scheduled jobs; credential
+storage; configuration of unresolved business rules; the evaluator boundary.
 
-1. tenancy and tenant isolation
-2. case identity
-3. conversations, messages and the append-only event log
-4. action intents, supersession and crash recovery
-5. scheduled jobs (reminders, escalation, intent execution, reconcile)
-6. tenant credential storage
-7. the evaluator contract and its boundary to the internals
-
-deferred, because each is additive (a new table or column later, no rewrite):
-
-- users, sessions, roles (auth)
-- brand configuration (G2)
-- llm usage and cost ledger (G1)
-- metric roll-ups
-- anything shaped by the tms docs
+deferred, each additive later: users and sessions, brand configuration, llm usage ledger, metric
+roll-ups, anything shaped by the tms docs.
 
 ## 2. review of the first slice
 
-what stays as is: `dates.py`, `pii.py`, `llm_input.py`, `states.py`, `policy.py`, the row-lock approach
-in `repo.py`, the append-only events trigger, the intent-id-as-idempotency-key decision. history is
-preserved; changes arrive as `0002_*.sql` and new commits, `0001` is not edited.
+stays: `dates.py`, `pii.py`, `llm_input.py`, `states.py`, `policy.py` (except constants, below), the
+row-lock approach, the append-only trigger, intent id as idempotency key. history is preserved; changes
+arrive as `0002_*.sql` and new commits. `0001` is not edited.
 
-problems i found in my own v0, and what fixes each:
+corrections to my own v0:
 
-| # | problem | consequence | fix |
-|---|---|---|---|
-| 1 | repo functions take a case id and nothing else | a leaked or guessed id reads or writes another tenant's case | every function takes the tenant first and filters on it (section 3) |
-| 2 | events and intents point at a case by id only | a row could point at tenant A's case while carrying tenant B's id | composite foreign keys `(case_id, tenant_id)` |
-| 3 | the tenant row stores only a hash of the tms key | a hash cannot authenticate the next call, so reminders and retries after a restart cannot reach the tms | encrypted credential column (section 4) |
-| 4 | `claim_next_intent` marks an intent `sent` and commits before the http call | a worker crash between the two leaves an intent stuck as `sent` with nothing to recover it | jobs with a lease, and reconcile-before-retry (section 6) |
-| 5 | an intent's payload can be updated | a retry with the same idempotency key could carry different parameters | payload immutable by trigger |
-| 6 | no conversations or messages | the evaluator's `conversation_id` and the console's conversation view have nothing to read | `conversations` and `messages` tables |
-| 7 | case unique on `(tenant, awb)` | a second ndr for the same shipment (attempt 2) collides with the first | unique on `(tenant, awb, attempt_no)` |
-| 8 | no `first_contacted_at` or `resolved_at` | every metric needs an event scan | two columns, set under the case lock |
+| # | problem | fix |
+|---|---|---|
+| 1 | repo functions take a case id and nothing else | tenant first argument, every statement filtered (section 3) |
+| 2 | child rows reference a case by id only | composite keys `(case_id, tenant_id)` |
+| 3 | tenant row keeps only a hash of the tms key | encrypted credential column (section 4) |
+| 4 | `claim_next_intent` marks `sent` and commits before the call; a crash leaves it stuck | jobs with leases and read-before-retry (section 6) |
+| 5 | an intent payload can be updated | immutable by trigger, with one narrow redaction exception (section 5) |
+| 6 | no conversations or messages | added (section 5) |
+| 7 | case unique on `(tenant, awb)` | unique on `(tenant, awb, attempt_no)` plus one open case per awb (section 8) |
+| 8 | no timestamps for metrics | contacted, reached, resolved timestamps on the case (section 10) |
+| 9 | `policy.py` hard-codes a 2h reminder and 4h escalation | configuration object, no defaults (section 9) |
+| 10 | `record_outbound` records a send but nothing models dispatch | outbound message intents (section 7) |
 
 ## 3. tenancy
 
-a tenant is one tms credential. the evaluator brings its own sandbox key on each start request, so
-tenants appear at runtime. later the console users belong to a tenant too.
+a tenant is one tms credential. the evaluator brings its own sandbox key on each start request; later
+console users belong to a tenant.
 
-rules, each backed by a test:
-
-1. every repo function takes `tenant_id` as its first argument and every statement filters on it. a
-   lookup by id alone does not exist.
-2. every child table carries `tenant_id` and a composite foreign key to `cases (id, tenant_id)`, so a row
-   cannot reference another tenant's case even through a bug.
+1. every repo function takes `tenant_id` first and every statement filters on it. no lookup by id alone.
+2. every child table carries `tenant_id` with a composite foreign key to `cases (id, tenant_id)`.
 3. workers take the tenant from the job row, never from a request.
-4. the console will take the tenant from the session, never from a query parameter. the evaluator path
-   takes it from the key it was given.
-5. a matrix test creates two tenants and calls every repo function with tenant B against tenant A's ids;
-   each must behave as "not found".
+4. the console takes the tenant from the session; the evaluator path from the key it was given.
+5. a matrix test runs every repo function with tenant B against tenant A's ids; each must behave as not found.
 
-postgres row-level security would be a second layer. i would not add it now: it needs a non-superuser
-role and a per-transaction `SET LOCAL`, which costs setup time on the free path and adds failure modes.
-the composite keys plus the matrix test give most of the protection. revisit if time is left.
+row-level security would be a second layer. not now: it needs a non-superuser role and a per-transaction
+setting, which costs setup time. revisit if time is left.
 
 ## 4. tenant credentials
 
-problem: the tms key arrives in a request, but a worker may need it hours later (reminder, retry,
-reconcile) after a restart. a hash cannot be sent to the tms. options:
+a hash cannot authenticate a later call, and a worker may need the key hours after the request that
+supplied it. design:
 
-| option | verdict |
-|---|---|
-| do not store it; require it on every call | impossible for background work |
-| store it in plain text | a database leak leaks working credentials |
-| store it encrypted, key held outside the database | chosen |
-| an external secrets manager | right for production, too heavy for this deadline and budget |
+- `tenants.key_hash`: HMAC-SHA256 of the key with a server secret (`TENANT_LOOKUP_SECRET`). lookup only.
+- `tenants.credential_ciphertext` and `credential_key_id`: the key encrypted with AES-256-GCM, a fresh random nonce per value, the tenant id bound in as associated data so a ciphertext moved to another row fails to decrypt.
+- keys come from the environment (`CREDENTIAL_ENCRYPTION_KEYS`, key id to key), never the database or repo. the newest key encrypts; older ids still decrypt, which allows rotation.
+- decryption happens in one function at the moment of the outbound call. plaintext lives in a `Secret` wrapper with masked `repr` and `str`. the log filter is the second defence.
+- a database dump alone reveals no key; a dump plus the environment secrets does.
+- recovery: if an encryption key is lost, stored credentials are unreadable. evaluator tenants re-supply the key on every start request, so they re-encrypt; the demo tenant's key is re-entered by an admin. no escrow.
+- retention: ciphertext is cleared after an idle period set in configuration (unset means never, and is reported).
 
-design:
+tests: round trip; tamper detection; wrong-tenant ciphertext fails; rotation (old rows decrypt, new writes use the new id); missing key id fails closed; the plaintext never appears in `repr`, logs or exception text; retention clears the column.
 
-- `tenants.key_hash`: HMAC-SHA256 of the key with a server-side secret (`TENANT_LOOKUP_SECRET`). used only to find the tenant when a key arrives. an HMAC rather than a bare hash so the column is useless without the secret.
-- `tenants.credential_ciphertext` (bytea) and `credential_key_id` (text): the key encrypted with AES-256-GCM. a fresh random nonce per value, stored with the ciphertext. the tenant id is bound in as associated data, so a ciphertext copied to another tenant's row fails to decrypt.
-- the encryption key comes from an environment variable (`CREDENTIAL_ENCRYPTION_KEYS`, a map of key id to key). it is never in the database or the repo. the key id allows rotation: new writes use the newest key, old rows still decrypt.
-- decryption happens in one function, at the moment of the outbound call. the plaintext lives in a `Secret` wrapper whose `repr` and `str` are masked, so it cannot reach a log through formatting. the existing log filter is the second line of defence.
-- a database dump alone does not reveal keys. a dump plus the environment secrets does. that is the honest limit.
-- retention: these are sandbox keys, but still: clear the ciphertext when a tenant has been idle past a configured period, and after the evaluation window.
+## 5. conversations, messages, events and personal data
 
-## 5. conversations, messages, events
+principle: **the audit log is immutable, so it never holds raw customer text or personal data.**
 
-- `conversations`: one per case in the pilot (`channel` = web_chat, eval, later voice). its id is the evaluator's `conversation_id`, so the public id is independent of the case id and of how cases are keyed.
-- `messages`: what was actually said, in order. `direction` (in, out), `author` (customer, agent, operator), `text`, detected language, `reply_key` for agent messages (the fixed template used), delivery status, unique `(conversation_id, seq)`. the console's conversation view reads this table.
-- `events`: unchanged idea, tighter keys. append-only. `actor` separates the three kinds of fact that the timeline shows as three lanes:
-  - said: actor `customer` and `model` (the message, and what the model read from it)
-  - decided: actor `policy`, `agent`, `operator` (rule fired, state change, reply chosen, takeover)
-  - confirmed: actor `tms` (write sent, response, read-back result)
-  a `ref_kind` and `ref_id` pair links an event to a message or an intent, so "why was this rescheduled?" is one join.
+- `conversations`: one per case in the pilot (`channel`: web_chat, eval, later voice). its id is the evaluator's `conversation_id`, independent of the case id.
+- `messages`: what was actually said, in order. `direction`, `author` (customer, agent, operator), `text`, detected language, `reply_key` (agent messages), unique `(conversation_id, seq)`. **the only place raw text lives.** `text` is nullable with `text_purged_at`: purging keeps the row (seq, author, time, reply key) and drops the text, so event references stay valid.
+- `events`: append-only, enforced by trigger. payloads come from an allow-list per event kind, validated by a model per kind (unknown keys are rejected). they may hold: ids and references (message id, intent id, job id), enumerations, rule identifiers, confidence, counts, state names, field names that were present (for example `["line1","landmark"]`), tms operation reference, status codes, read-back verdict. they may not hold free text, an address, a phone number or a pincode.
+- enforcement is by test as well as by code: end-to-end flows run with a seeded phone, name and address, then every event payload is scanned with the existing `pii.find_leaks` and for digit runs.
+- `intents.payload` has to carry the address for an address update, and must stay immutable while the write is live (a retry must be byte-identical). a trigger therefore forbids any update of `payload` except replacing it with a redaction marker, and only once the intent is `confirmed`, `failed`, `superseded` or `cancelled`.
+- `cases.proposal` and `case_contact` also hold personal data. they are purgeable.
+- `purge_personal_data(tenant, case)`: deletes the contact row, nulls message text, redacts intent payloads, clears the proposal, sets `pii_purged_at`, writes one event saying so. events are untouched because they hold none. a `purge_pii` job runs it after the retention period; unset retention means no automatic purge and is reported.
+- tms evidence in events is redacted the same way: idempotency key, request hash, status code, response shape and the verdict, not the body.
 
-raw message text lives in `messages` and in event data. it is personal data, so it needs a retention rule (unresolved, section 10) and restricted access in the console.
+the timeline lanes, now three different kinds of fact:
 
-## 6. intents, supersession and crash recovery
+| lane | contents | actors |
+|---|---|---|
+| customer | the message, by reference | customer |
+| us | detected language, intent and confidence (inference), rule that fired and state change (deterministic decision), reply chosen, operator actions | model, policy, agent, operator |
+| tms | write sent, response, read-back verdict, confirmed state | tms |
 
-an intent is one intended tms write. its uuid is created once and sent as the `Idempotency-Key` header on every attempt. random uuids are what stripe recommends for keys ([stripe docs](https://docs.stripe.com/api/idempotent_requests)), and the same page notes the server compares parameters on reuse and rejects a mismatch. that is why the payload is immutable here: a retry must be byte-for-byte the same request.
+inside the middle lane the actor stays visible, so an operator can tell a model's guess from a rule
+from a human action. the customer's words are only ever shown from `messages`.
 
-lifecycle: `pending -> sent -> confirmed | failed | unknown`, `unknown -> sent` (retry, same id) `| confirmed | failed`, `pending -> superseded | cancelled`.
+## 6. write intents, supersession and reconciliation
+
+an intent is one intended tms write. its uuid is created once and sent as the idempotency key on every
+attempt. the payload is immutable while open, because the server compares parameters on reuse and rejects
+a mismatch ([stripe docs](https://docs.stripe.com/api/idempotent_requests), as an example of the pattern;
+the tms contract is not known).
+
+lifecycle: `pending -> sent -> confirmed | failed | unknown`; `unknown -> sent | confirmed | failed | needs_review`; `pending -> superseded | cancelled`. new status `needs_review`: reconciliation could not establish the outcome and a human must.
 
 rules:
 
-- at most one open intent per case (partial unique index).
-- only a `pending` intent can be superseded. once it has been handed to a worker it is `sent`, and a changed request waits for the outcome.
-- "confirmed" comes from a tms read-back, not from a 2xx alone.
+- at most one open intent per case (`pending`, `sent`, `unknown`). `needs_review` is not open for the index but moves the case to `escalated`, which blocks further writes.
+- only a `pending` intent can be superseded.
+- `confirmed` comes from a read-back, never from a 2xx alone.
 
-crash recovery (replaces the v0 claim):
+crash recovery and reconciliation, replacing the v0 claim:
 
-1. a worker claims an `execute_intent` job, takes a lease, and in a short transaction marks the intent `sent` with the attempt count.
-2. it makes the write call outside any database transaction.
+1. a worker takes an `execute_intent` job with a lease and in a short transaction marks the intent `sent` and records `first_sent_at`.
+2. it calls the tms outside any transaction.
 3. it records the result in a new transaction.
 
-a crash or a lost response between 2 and 3 leaves the intent `sent` and the lease to expire. the job runs again. the rule is: **an intent already marked sent is never written again before a read-back.** the handler reads the shipment state first. if the change is there, it confirms. if it is not, it retries the write with the same key. this single rule covers both a worker crash and the lost-response scenario the evaluator tests.
+a crash or lost response leaves the intent `sent`; the lease expires and the job runs again. the rule: **an intent already marked sent is never written again before a read-back.** the read-back has three outcomes, not two:
 
-this is the transactional outbox idea ([microservices.io](https://microservices.io/patterns/data/transactional-outbox.html)): the job row is written in the same transaction as the intent, so a job exists if and only if the intent committed. the same page lists the drawback that matters here, a relay may deliver twice, so the consumer must be idempotent. ours is, through the idempotency key and the read-before-retry rule.
+| read-back | meaning | action |
+|---|---|---|
+| present | the change is visible in the tms | confirm |
+| absent | the tms answered and the change is not there | retry with the original key, only if the tms idempotency window is known and `now - first_sent_at` is inside it; otherwise `needs_review` |
+| inconclusive | read failed, timed out, or the tms cannot say | keep the intent `unknown`, re-run reconciliation with backoff up to a limit, then `needs_review` and escalate |
 
-## 7. scheduled jobs
+"absent" is not proof the write never happened: the tms may be eventually consistent, or the key may have
+expired. that is why the retry is conditional on the idempotency window, which comes from the tms docs
+(config `tms_idempotency_window`, unset means no automatic retry after "absent"). nothing here is final
+until the real contract is read.
 
-one table for everything time-driven. **necessary** (reminders are mandatory, and they cannot depend on a live http request).
+the job row is written in the same transaction as the intent, so a job exists if and only if the intent
+committed: the transactional outbox idea ([microservices.io](https://microservices.io/patterns/data/transactional-outbox.html)).
+that page lists the drawback that a relay can deliver twice, so consumers must be idempotent. ours is, through
+the key and the read-before-retry rule.
 
-`scheduled_jobs`: `id`, `tenant_id`, `case_id`, `kind` (send_reminder, escalate_no_reply, execute_intent, reconcile_intent, later poll_feed), `run_at`, `status` (queued, running, done, failed, cancelled), `lease_until`, `attempts`, `max_attempts`, `dedupe_key`, `payload`, `last_error`.
+## 7. outbound messages and stop
 
-- unique `dedupe_key` while queued or running, so enqueueing the same reminder twice is a no-op.
-- claim: due `queued` rows, or `running` rows whose lease has expired, with `FOR UPDATE SKIP LOCKED`. a crashed worker's job returns to the pool when its lease runs out.
-- backoff on failure: `run_at` moves forward with jitter, `attempts` counts, `max_attempts` ends in `failed` and an escalation.
-- eligibility is checked inside the handler under the case lock, right before acting, so a customer who said stop a second ago is not reminded.
-- lock order: case first, then intent. a job row is never held while waiting for a case lock: claiming commits the lease first, and completion updates the job in its own transaction afterwards.
-- postgres polling at a few-second interval is enough for 2,000 cases. no broker.
+two kinds of send:
 
-## 8. case identity and shape
+- **replies** to an inbound message (including every evaluator reply). produced synchronously while handling that message under the case lock: opt-out check, decision and the message insert happen atomically. no gap.
+- **initiated sends** (first contact, reminder, operator message). these go through a dispatch protocol.
 
-identity: `(tenant_id, awb, attempt_no)`. the pilot data has an awb and an attempt number on every event and no repeated awb, so this needs nothing the tms might not give us. a tms ndr id is stored as an optional reference.
+`outbound_messages`: `id`, `tenant_id`, `case_id`, `conversation_id`, `kind` (first_contact, reminder, reply, operator), `reply_key`, `status`, `queued_at`, `dispatch_started_at`, `accepted_at`, `delivered_at`, `failed_at`, `cancelled_at`, `attempts`, `last_error`. no message text here; rendered text goes to `messages` when the channel accepts it.
 
-the case table adds: `brand`, `cod_amount` (for the cost and value metrics), `language` (preferred or detected), `ndr_detected_at`, `first_contacted_at`, `resolved_at`, `escalation_reason`, `taken_over_by`/`taken_over_at` (human takeover), plus what v0 has.
+status: `queued -> dispatching -> accepted -> delivered | failed`; `queued -> cancelled`.
 
-state machine: unchanged. one open question: should an operator be able to hand an escalated case back to the agent (`escalated -> collecting`)? v0 says no.
+protocol:
 
-## 9. the evaluator boundary
+1. creating an outbound message happens under the case lock and refuses if `opted_out`.
+2. stop commits under the same lock: sets `opted_out` and `opted_out_at`, and cancels every outbound message still `queued`, in one transaction.
+3. a dispatcher claims a message and, under the case lock, re-checks `opted_out` and `status = queued`, marks it `dispatching` with `dispatch_started_at`, and commits. no lock is held across the channel call.
+4. the channel call happens. the result is recorded afterwards.
 
-the two routes keep the exact contract. behind them sits a small service layer (`start_conversation(tenant, awb)`, `handle_customer_message(tenant, conversation_id, text)`) that the web-chat channel and the console will call too. the eval router only translates shapes and resolves the tenant from the key. nothing in the contract mentions case ids, states or intents, so the internals can change without touching it.
+guarantee: **no message begins dispatch after a stop has committed.** for our own web chat, "accepted" is a row insert made inside step 3's transaction, so the guarantee is complete: nothing reaches the customer after stop. for an external channel there is one unavoidable window: a message that entered `dispatching` before stop committed may still be delivered. the stop event lists any such in-flight messages, and `dispatch_started_at` versus `opted_out_at` lets an audit prove which side of the line each send fell on. the system does not claim to recall a message already handed to an external provider.
 
-## 10. metric definitions (so the schema can support them)
+## 8. case identity and evaluator resolution
 
-proposed, to be confirmed:
+identity: `(tenant_id, awb, attempt_no)`. the tms ndr id is stored as an optional reference. a partial unique index allows only one non-terminal case per `(tenant_id, awb)`.
 
-- contacted: cases with `first_contacted_at` set.
-- resolved: cases in `resolved` or `rto_confirmed`.
-- rescued: cases in `resolved` whose confirmed intent kind is reattempt, address update or prepaid. **rto_confirmed is never a rescue.**
-- rescued %: rescued / contacted.
-- time to resolve: `resolved_at - first_contacted_at`, median and p90.
-- false-reschedule rate: rescheduled cases an operator or customer later flagged wrong (needs a flag; optional).
+the evaluator start request has an awb and a key, no attempt number. rule:
+
+1. read the shipment's current ndr from the tms (through the adapter, once it exists). the tms is the source of truth for which attempt is current.
+2. if a non-terminal case exists for that `(awb, attempt_no)`, return its conversation.
+3. if none exists, create the case for that attempt.
+4. if the tms reports more than one candidate ndr for the awb at the same attempt, or none, return an error instead of choosing. record an event with the attempt chosen and why.
+
+unresolved: what the evaluator expects when the only matching case is already terminal. needs the tms docs and the full brief.
+
+## 9. configuration for unresolved business rules
+
+no business number is hard-coded. these live in `tenant_settings` (or environment for now), nullable. **unset means the feature is off and the app reports it on startup and on the console**, rather than using a default.
+
+| setting | source of truth | unset behaviour |
+|---|---|---|
+| reminder wait | dellivery (not in the brief) | no automatic reminder |
+| escalation wait after reminder | dellivery | no automatic escalation |
+| slot start and end hours | dellivery or tms | today's slot is not checked for having passed |
+| maximum attempts | dellivery or tms | not enforced |
+| tms idempotency window | tms docs | no automatic retry after an "absent" read-back |
+| message retention days | dellivery / legal | no automatic purge |
+| credential retention days | us | no automatic purge |
+| human to agent hand-back | dellivery | not allowed (no `escalated -> collecting` edge) |
+
+the first four are also **questions for dellivery**, and the discovery document should list them as
+open assumptions to confirm with the client, as a deployed engineer would. tests pass explicit values
+through fixtures; there are no defaults to rely on. `policy.py` changes from constants to a config argument.
+
+how a customer reaches the web chat (a signed per-case link is the simple answer) is a channel decision and
+deferred; it is not part of the schema.
+
+## 10. metric definitions
+
+separate facts, kept apart in storage and in the console:
+
+| term | definition | evidence |
+|---|---|---|
+| message attempted | outbound intent created | `outbound_messages.queued_at` |
+| message accepted | the channel took it | `accepted_at` |
+| message delivered | a receipt exists (only where the channel gives one) | `delivered_at` |
+| customer reached | at least one inbound customer message | first inbound `messages` row, `cases.reached_at` |
+| contacted | first outbound accepted | `cases.contacted_at` |
+| resolved | case in `resolved` or `rto_confirmed` | `cases.resolved_at`, plus `resolution_source` |
+| rescued | a reattempt, address update or prepaid intent `confirmed` by a tms read-back | intent `confirmed` with read-back evidence |
+| resolved by operator | a human closed it, without tms verification | `resolution_source = operator`; never counted as rescued |
+
+- rescue rate = rescued / contacted. response rate = reached / contacted. an rto, even confirmed, is not a rescue.
+- time to resolve = `resolved_at - contacted_at`, median and p90.
+- cost per rescued shipment needs the llm usage ledger (deferred, optional).
 
 ## 11. hosting
 
-the app must be reachable at unknown times by the evaluator until 31 jan, and a sleeping service will fail a timed call. the figures below come from third-party articles dated sept to dec 2026 and must be checked on each provider's pricing page before you pay.
+the app must be reachable at unknown times until 31 jan; a sleeping service fails a timed call. figures
+are from third-party articles (sept to dec 2026) and a reviewer's check of provider pricing; i have not
+verified provider pages myself. confirm at checkout.
 
-| option | monthly cost | always on | postgres | notes |
+| option | monthly | always on | postgres | notes |
 |---|---|---|---|---|
-| render free web + free postgres | $0 | no: sleeps after 15 min, about 1 min to wake | expires after 30 days | does not meet the requirement ([article](https://actualdatabase.com/render-free-vs-starter-pricing/)) |
-| render starter web + paid postgres | $7 + $6 = $13 | yes | managed, 256 MB | least operational work |
-| hetzner cloud vm, app and postgres in docker | about €4 | yes | self-run: you handle backups, tls, deploys | cheapest; 2 vcpu, 4 gb ([article](https://bex.co/blog/2026/09/24/no-always-awake-free-paid-floor-vs-hetzner)) |
-| fly machines | about $2 for the app, article estimates $8 to 12 with postgres | yes | self-run machine plus volume | card required after the trial |
-| railway hobby | $5 minimum, article estimates $10 to 15 with postgres | yes | metered | usage billed per second |
-| render starter web + neon free postgres | $7 | yes | free, no expiry, but scales to zero after 5 idle minutes and has a monthly compute cap | a polling worker keeps it awake and can exhaust the cap mid-evaluation ([article](https://dev.to/abhijais1/free-postgres-hosting-in-2026-every-free-tier-and-where-each-one-stops-2490)) |
+| render free web and free postgres | $0 | no: sleeps after 15 min, about 1 min to wake | expires after 30 days | fails the requirement ([article](https://actualdatabase.com/render-free-vs-starter-pricing/)) |
+| render starter web and paid postgres | about $13 to $14.50 (the reviewer's reading of render's published example, with 5 gb storage, is $14.50) | yes | managed | least to babysit |
+| hetzner cloud vm, app and postgres in docker | about €3.79 to €4 | yes | self-run: backups, tls, deploys are yours | cheapest ([article](https://bex.co/blog/2026/09/24/no-always-awake-free-paid-floor-vs-hetzner)) |
+| fly machines | about $2 app, $8 to $12 with postgres | yes | self-run machine and volume | card required after trial |
+| railway hobby | $5 minimum, about $10 to $15 with postgres | yes | metered | billed per second |
+| render starter and neon free | $7 | yes | free, no expiry, scales to zero after 5 idle minutes, monthly compute cap | a polling worker keeps it awake and can exhaust the cap ([article](https://dev.to/abhijais1/free-postgres-hosting-in-2026-every-free-tier-and-where-each-one-stops-2490)) |
 
-for roughly 5 to 6 weeks (about 24 dec to 31 jan), render starter plus paid postgres is on the order of
-$16 if billing is prorated (to verify), and the hetzner vm about €5. my recommendation: render starter
-plus paid postgres if you want the least to babysit, the hetzner vm if cost matters most and you are
-comfortable running postgres backups yourself. decide before the first deploy; nothing in the schema
-depends on it.
+for about 5 to 6 weeks, render starter with paid postgres is on the order of $16 to $18, the hetzner vm
+about €5. recommendation unchanged: render if you want the least to look after, hetzner if cost matters
+most and you will run postgres backups. nothing in the schema depends on it. decide before the first deploy.
 
 ## 12. unresolved assumptions
 
 needs the tms docs or the full brief:
 
-1. does the tms expose current shipment state or an event history we can read back after a write? reconciliation depends on it.
-2. how long does the tms remember an idempotency key? (stripe's v1 keeps keys 24 hours; ours is unknown.) we always read before retrying, so this changes the window, not the rule.
-3. does the ndr feed give a stable id and a cursor? identity above does not depend on it, polling does.
+1. can we read shipment state or event history after a write, and how soon is it consistent? reconciliation depends on it.
+2. how long does the tms remember an idempotency key? (stripe's v1 keeps keys 24 hours; ours is unknown.)
+3. does the ndr feed give a stable id and a cursor? identity does not depend on it; polling does.
 4. how does the automated test trigger the one reminder? the endpoints are request and response only.
-5. the exact name of the env flag that enables the eval endpoints (`ENABLE_EVAL_ENDPOINTS` is my guess).
+5. the exact name of the env flag enabling the eval endpoints (`ENABLE_EVAL_ENDPOINTS` is my guess).
+6. what the evaluator expects when the only matching case is terminal.
+7. does the web channel give delivery receipts? (it does not unless we build one.)
 
-needs your decision:
-
-6. reminder wait (2h), escalation wait (4h), slot hours, maximum attempts: all assumed or absent.
-7. retention for raw message text and encrypted credentials.
-8. hand-back from human to agent: allowed or not.
-9. hosting choice and budget.
-10. how a customer reaches the web chat in the pilot (a signed link per case is the simple answer).
+needs your decision or dellivery's: every row in section 9, plus hosting and budget.
 
 ## 13. build order after approval
 
-small increments, each with tests and its own commit. none touches the tms.
+small increments, each with tests and its own commit, none touching the tms:
 
 1. `0002` tenancy: composite keys, tenant argument on every repo function, cross-tenant matrix test.
-2. conversations and messages tables, repo functions, tests.
-3. credential encryption module (`Secret`, AES-GCM, key ids), tenant columns, tests including tamper and wrong-tenant failures.
-4. scheduled jobs: claim with lease, dedupe, backoff, crash recovery tests; remove `claim_next_intent`.
-5. intent payload immutability and the read-before-retry handler, tested against a fake `TmsPort` interface (no real endpoints, no guessed fields).
-6. service layer behind the evaluator routes, still with the stub model.
-7. ci: tests, migrations on a fresh database, evaluator contract tests, secret scanning.
+2. configuration object with no defaults; `policy.py` takes it; startup report of unset settings.
+3. conversations and messages (purgeable text); event kinds with allow-listed payload models; the personal-data scan test; `purge_personal_data` and its tests.
+4. credential encryption module and tenant columns, with the tests in section 4.
+5. scheduled jobs: lease, dedupe, backoff, crash recovery; remove `claim_next_intent`.
+6. outbound message intents and the dispatch protocol, with the stop races: stop vs queued reminder, stop vs dispatching, and the evidence that no dispatch starts after stop.
+7. intent payload immutability with the redaction exception; the read-back handler with the three outcomes, against a fake `TmsPort` (no real endpoints, no guessed fields); `needs_review`.
+8. service layer behind the evaluator routes, still with the stub model; awb to attempt resolution against the fake port.
+9. ci: tests, migrations on a fresh database, evaluator contract tests, secret scanning.
 
-then, after the tms docs: adapter, model client, the conversation loop. then auth and console per your decisions. auth, ui and infrastructure do not start before the core recovery workflow works.
+then, after the tms docs: adapter, model client, conversation loop. auth, ui and infrastructure do not start
+before the core recovery workflow works.

@@ -39,4 +39,4 @@ what the owner decided. the owner must read and be able to explain every file be
 | 2026-12-21 | migrations, app/repo.py | first version and tests | chose intent id as idempotency key, one open intent per case |
 | 2026-12-21 | app/eval_api.py, app/main.py | stub and contract tests | fixed contract came from the brief |
 | 2026-12-21 | ARCHITECTURE.md | draft | to review and edit before submission |
-| 2026-12-21 | docs/design.md | schema and design proposal, hosting comparison | to review; nothing in it is built until approved |
+| 2026-12-21 | docs/design.md (v1, v2) | schema and design proposals, hosting comparison, revision after review | to review; nothing in it is built until approved |
