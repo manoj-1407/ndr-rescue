@@ -15,7 +15,8 @@ def interp(intent, conf=0.9, **kw):
 
 
 def case(state=State.CONTACTED, **kw):
-    base = dict(state=state, reason_code="CUSTOMER_NOT_REACHABLE", payment_mode="COD", attempt_no=1)
+    base = dict(state=state, reason_code="CUSTOMER_NOT_REACHABLE", payment_mode="COD", attempt_no=1,
+                max_attempts=3, same_day_slots=frozenset({"evening"}))
     base.update(kw)
     return CaseSnapshot(**base)
 
@@ -111,6 +112,35 @@ def test_attempt_limit_comes_from_config_not_from_us():
     c = case(attempt_no=2, max_attempts=2)
     assert go(interp("reschedule"), "tomorrow morning", c).rule == "R10_no_attempts_left"
     assert go(interp("reschedule"), "tomorrow morning", case(attempt_no=2)).action is Action.PROPOSE
+
+
+def test_unset_attempt_limit_blocks_rescheduling_instead_of_meaning_unlimited():
+    d = go(interp("reschedule"), "tomorrow morning", case(max_attempts=None))
+    assert (d.action, d.rule) == (Action.ESCALATE, "R10_config_max_attempts")
+
+
+def test_same_day_only_in_configured_slots():
+    ok = go(interp("reschedule"), "aaj shaam", case())
+    assert ok.action is Action.PROPOSE
+    bad = go(interp("reschedule"), "aaj subah", case())
+    assert (bad.action, bad.rule) == (Action.ASK, "R10_same_day_slot_not_allowed")
+
+
+def test_unset_same_day_slots_block_same_day_but_not_tomorrow():
+    c = case(same_day_slots=None)
+    assert go(interp("reschedule"), "aaj shaam", c).rule == "R10_config_same_day"
+    assert go(interp("reschedule"), "kal shaam", c).action is Action.PROPOSE
+
+
+def test_empty_same_day_slots_means_no_same_day_at_all():
+    assert go(interp("reschedule"), "aaj shaam", case(same_day_slots=frozenset())).action is Action.ASK
+
+
+def test_unset_waits_mean_silence_not_a_guessed_timer():
+    c = waiting()
+    assert next_followup(c, T0 + timedelta(days=3), None, None).action is Action.NONE
+    c = waiting(State.REMINDED, reminder_count=1)
+    assert next_followup(c, T0 + timedelta(days=3), REM, None).action is Action.NONE
 
 
 def test_brand_can_forbid_reattempts():
@@ -279,29 +309,33 @@ def test_low_confidence_asks_once_then_escalates():
 T0 = datetime(2026, 12, 21, 9, 0)
 
 
+REM = timedelta(minutes=90)
+ESC = timedelta(hours=5)
+
+
 def waiting(state=State.CONTACTED, **kw):
     return case(state, last_outbound_at=T0, **kw)
 
 
 def test_one_reminder_after_the_wait():
-    assert next_followup(waiting(), T0 + timedelta(minutes=30)).action is Action.NONE
-    d = next_followup(waiting(), T0 + P.REMINDER_AFTER)
+    assert next_followup(waiting(), T0 + timedelta(minutes=30), REM, ESC).action is Action.NONE
+    d = next_followup(waiting(), T0 + REM, REM, ESC)
     assert (d.action, d.to_state) == (Action.SEND_REMINDER, State.REMINDED)
 
 
 def test_there_is_never_a_second_reminder():
     c = waiting(State.REMINDED, reminder_count=1)
-    assert next_followup(c, T0 + timedelta(hours=3)).action is Action.NONE
-    d = next_followup(c, T0 + P.ESCALATE_AFTER)
+    assert next_followup(c, T0 + timedelta(hours=3), REM, ESC).action is Action.NONE
+    d = next_followup(c, T0 + ESC, REM, ESC)
     assert (d.action, d.to_state) == (Action.ESCALATE, State.ESCALATED)
 
 
 def test_eligibility_is_rechecked_at_send_time():
     due = T0 + timedelta(hours=3)
-    assert next_followup(waiting(), due).action is Action.SEND_REMINDER
-    assert next_followup(waiting(opted_out=True), due).action is Action.SUPPRESS
+    assert next_followup(waiting(), due, REM, ESC).action is Action.SEND_REMINDER
+    assert next_followup(waiting(opted_out=True), due, REM, ESC).action is Action.SUPPRESS
     # known gap: a customer who goes silent while we wait for yes gets no follow-up, the brief only
     # defines one reminder for the first message. see ARCHITECTURE.md limitations.
-    assert next_followup(waiting(State.CONFIRMING), due).action is Action.NONE
-    assert next_followup(waiting(State.WRITE_PENDING), due).action is Action.NONE
-    assert next_followup(waiting(State.RESOLVED), due).action is Action.NONE
+    assert next_followup(waiting(State.CONFIRMING), due, REM, ESC).action is Action.NONE
+    assert next_followup(waiting(State.WRITE_PENDING), due, REM, ESC).action is Action.NONE
+    assert next_followup(waiting(State.RESOLVED), due, REM, ESC).action is Action.NONE

@@ -70,4 +70,4 @@ def test_routes_do_not_exist_when_the_flag_is_off(monkeypatch):
     from app.main import create_app
     c = TestClient(create_app())
     assert c.post("/api/eval/conversations", json={"awb": "A", "tms_api_key": "k"}).status_code == 404
-    assert c.get("/healthz").json() == {"ok": True}
+    assert c.get("/healthz").json()["ok"] is True

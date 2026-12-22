@@ -3,6 +3,7 @@ import os
 
 from fastapi import FastAPI
 
+from . import config
 from .pii import install_log_redaction
 
 
@@ -13,11 +14,15 @@ def eval_enabled() -> bool:
 def create_app() -> FastAPI:
     logging.basicConfig(level=logging.INFO)
     install_log_redaction()
+    settings = config.load(os.environ)
+    config.require_startup(settings, os.environ.get("APP_ENV"))
     app = FastAPI(title="ndr-rescue")
+    app.state.settings = settings
 
     @app.get("/healthz")
     def healthz():
-        return {"ok": True}
+        # names only, never values
+        return {"ok": True, "config_incomplete": list(settings.config_incomplete)}
 
     # absent, not forbidden, when the flag is off: the routes should not exist on a deployment
     # that is not meant for the evaluator.

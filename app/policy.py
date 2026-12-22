@@ -77,7 +77,10 @@ class CaseSnapshot:
     # pincode -> serviceable, filled by the executor from the tms pincode lookup
     pincode_checks: dict[str, bool] = field(default_factory=dict)
     allowed_actions: frozenset[str] = frozenset({"reattempt", "address_update", "prepaid", "rto"})
-    max_attempts: int | None = None  # brief does not say; brand config or tms docs may
+    # both come from app.config. None means "not configured", which blocks the action, it never
+    # means "no limit".
+    max_attempts: int | None = None
+    same_day_slots: frozenset[str] | None = None
     open_intent_status: str | None = None  # pending | sent | unknown | None
 
 
@@ -248,9 +251,9 @@ def _propose(interp: Interpretation, text: str, case: CaseSnapshot, today: date,
     if intent == "reschedule":
         if not note("reattempt_allowed", "reattempt" in case.allowed_actions):
             return done(Action.ESCALATE, State.ESCALATED, "escalate_handover", "R10_action_not_allowed")
-        if case.max_attempts is not None and not note(
-            "attempts_remaining", case.attempt_no < case.max_attempts, f"{case.attempt_no}/{case.max_attempts}"
-        ):
+        if not note("max_attempts_configured", case.max_attempts is not None):
+            return done(Action.ESCALATE, State.ESCALATED, "escalate_handover", "R10_config_max_attempts")
+        if not note("attempts_remaining", case.attempt_no < case.max_attempts, f"{case.attempt_no}/{case.max_attempts}"):
             return done(Action.ESCALATE, State.ESCALATED, "escalate_handover", "R10_no_attempts_left")
         req = dates.resolve_request(text, today)
         note("date_resolved", req.date.status == "resolved", f"{req.date.status}:{req.date.reason}")
@@ -265,6 +268,11 @@ def _propose(interp: Interpretation, text: str, case: CaseSnapshot, today: date,
             return done(Action.ASK, State.COLLECTING, "ask_slot_offered_only", "R10_slot_not_offered")
         if req.slot.status == "needs_clarification":
             return done(Action.ASK, State.COLLECTING, "ask_slot", "R10_slot_ambiguous")
+        if req.complete and req.date.day == today:
+            if not note("same_day_configured", case.same_day_slots is not None):
+                return done(Action.ASK, State.COLLECTING, "ask_date_not_today", "R10_config_same_day")
+            if not note("same_day_slot_allowed", req.slot.slot in case.same_day_slots, str(req.slot.slot)):
+                return done(Action.ASK, State.COLLECTING, "ask_date_not_today", "R10_same_day_slot_not_allowed")
         if not req.complete:
             key = "ask_slot" if req.date.status == "resolved" else "ask_date_and_slot"
             return done(Action.ASK, State.COLLECTING, key, "R10_incomplete")
@@ -330,11 +338,8 @@ def _propose(interp: Interpretation, text: str, case: CaseSnapshot, today: date,
 
 # ---- time-driven follow-up (no reply) --------------------------------------------------------
 
-REMINDER_AFTER = timedelta(hours=2)   # assumption, brief gives no number; make it brand config
-ESCALATE_AFTER = timedelta(hours=4)   # same
-
-
-def next_followup(case: CaseSnapshot, now: datetime) -> Decision:
+def next_followup(case: CaseSnapshot, now: datetime, reminder_after: timedelta | None,
+                  escalate_after: timedelta | None) -> Decision:
     """called by a worker for cases with no reply. eligibility is re-checked here, immediately
     before sending, so a customer who said stop a second ago is never reminded."""
     trace: list[Check] = []
@@ -349,13 +354,14 @@ def next_followup(case: CaseSnapshot, now: datetime) -> Decision:
         trace.append(Check("state_allows_followup", False, case.state.value))
         return done(Action.NONE, None, None, "F2_not_waiting")
     waited = now - case.last_outbound_at
-    if case.state is State.CONTACTED and case.reminder_count == 0:
-        due = waited >= REMINDER_AFTER
+    # an unset wait means no timed follow-up of that kind: silence is the safe way to be wrong
+    if case.state is State.CONTACTED and case.reminder_count == 0 and reminder_after is not None:
+        due = waited >= reminder_after
         trace.append(Check("reminder_due", due, str(waited)))
         if due:
             return done(Action.SEND_REMINDER, State.REMINDED, "reminder", "F3_one_reminder")
-    if case.state is State.REMINDED:
-        due = waited >= ESCALATE_AFTER
+    if case.state is State.REMINDED and escalate_after is not None:
+        due = waited >= escalate_after
         trace.append(Check("escalation_due", due, str(waited)))
         if due:
             return done(Action.ESCALATE, State.ESCALATED, "escalate_no_reply", "F4_no_reply_to_ops")
