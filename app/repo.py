@@ -11,8 +11,9 @@ import uuid
 import psycopg
 from psycopg.types.json import Jsonb
 
+from . import events
 from .policy import CaseSnapshot, Proposal
-from .states import State, IllegalTransition, apply_opt_out, check_transition
+from .states import State, TERMINAL, IllegalTransition, apply_opt_out, check_transition
 
 OPEN_INTENT = ("pending", "sent", "unknown")
 # what an intent may do next. sent->unknown is the lost-response case; unknown->sent is the retry
@@ -25,6 +26,14 @@ INTENT_EDGES = {
 
 
 class CaseNotFound(Exception):
+    pass
+
+
+class ConversationNotFound(Exception):
+    pass
+
+
+class PurgeBlocked(Exception):
     pass
 
 
@@ -78,7 +87,7 @@ def create_case(conn, tenant_id: int, awb: str, reason_code: str, payment_mode: 
 def append_event(conn, tenant_id: int, case_id, kind: str, actor: str, data: dict | None = None) -> None:
     conn.execute(
         "INSERT INTO events (case_id, tenant_id, kind, actor, data) VALUES (%s,%s,%s,%s,%s)",
-        (case_id, tenant_id, kind, actor, Jsonb(data or {})),
+        (case_id, tenant_id, kind, actor, Jsonb(events.validate(kind, data))),
     )
 
 
@@ -129,7 +138,7 @@ def confirm_and_create_intent(conn, tenant_id: int, case_id, kind: str, payload:
     ).fetchone()
     append_event(conn, tenant_id, case_id, "intent_created", "policy",
                  {"intent_id": str(row["id"]), "kind": kind, "supersedes": str(supersedes) if supersedes else None})
-    _move(conn, case, State.WRITE_PENDING, "policy", "customer confirmed")
+    _move(conn, case, State.WRITE_PENDING, "policy", "customer_confirmed")
     conn.execute("UPDATE cases SET proposal = NULL WHERE id = %s AND tenant_id = %s", (case_id, tenant_id))
     return row["id"]
 
@@ -147,7 +156,7 @@ def supersede_pending_intent(conn, tenant_id: int, case_id) -> uuid.UUID | None:
                  (intent["id"], tenant_id))
     append_event(conn, tenant_id, case_id, "intent_superseded", "policy", {"intent_id": str(intent["id"])})
     if case["state"] == State.WRITE_PENDING.value:
-        _move(conn, case, State.CONFIRMING, "policy", "customer changed the request")
+        _move(conn, case, State.CONFIRMING, "policy", "customer_changed_request")
     return intent["id"]
 
 
@@ -187,15 +196,15 @@ def settle_intent(conn, tenant_id: int, intent_id, status: str, evidence: dict |
     state = State(case["state"])
     if status == "confirmed" and state in (State.WRITE_PENDING, State.UNCERTAIN):
         goal = State.RTO_CONFIRMED if intent["kind"] == "rto" else State.RESOLVED
-        _move(conn, case, goal, "tms", "read-back confirmed")
+        _move(conn, case, goal, "tms", "readback_confirmed")
     elif status == "unknown" and state is State.WRITE_PENDING:
-        _move(conn, case, State.UNCERTAIN, "system", "response lost or ambiguous")
+        _move(conn, case, State.UNCERTAIN, "system", "response_lost")
     elif status == "sent" and state is State.UNCERTAIN:
-        _move(conn, case, State.WRITE_PENDING, "system", "retry with the same idempotency key")
+        _move(conn, case, State.WRITE_PENDING, "system", "retry_same_key")
     elif status == "failed":
         # a rejected write goes back to the customer; an uncertain one that cannot be verified is a human's
         _move(conn, case, State.COLLECTING if state is State.WRITE_PENDING else State.ESCALATED,
-              "tms", "write failed")
+              "tms", "write_failed")
 
 
 def set_opted_out(conn, tenant_id: int, case_id, source: str = "customer") -> State:
@@ -247,3 +256,126 @@ def timeline(conn, tenant_id: int, case_id) -> list[dict]:
         "SELECT id, at, kind, actor, data FROM events WHERE case_id = %s AND tenant_id = %s ORDER BY id",
         (case_id, tenant_id),
     ).fetchall()
+
+
+# ---- conversations and messages -------------------------------------------------------------
+# raw customer words exist only in `messages`. events get ids and enums, see app/events.py.
+
+def open_conversation(conn, tenant_id: int, case_id, channel: str) -> uuid.UUID:
+    """one conversation per case. asking again returns the existing one."""
+    lock_case(conn, tenant_id, case_id)
+    row = conn.execute(
+        """INSERT INTO conversations (tenant_id, case_id, channel) VALUES (%s,%s,%s)
+           ON CONFLICT (case_id) DO UPDATE SET case_id = EXCLUDED.case_id RETURNING id""",
+        (tenant_id, case_id, channel),
+    ).fetchone()
+    return row["id"]
+
+
+def _conversation_case(conn, tenant_id: int, conversation_id):
+    row = conn.execute("SELECT case_id FROM conversations WHERE id = %s AND tenant_id = %s",
+                       (conversation_id, tenant_id)).fetchone()
+    if row is None:
+        raise ConversationNotFound(str(conversation_id))
+    return row["case_id"]
+
+
+def add_message(conn, tenant_id: int, conversation_id, direction: str, text: str,
+                language: str | None = None, reply_key: str | None = None, author: str | None = None) -> dict:
+    """append one message under the case lock, so seq is gapless and ordered. outbound messages are
+    created unreleased; making them visible is the job of the release door (increment 6)."""
+    if not text:
+        raise ValueError("empty message")
+    case = lock_case(conn, tenant_id, _conversation_case(conn, tenant_id, conversation_id))
+    inbound = direction == "inbound"
+    seq = conn.execute("SELECT coalesce(max(seq), 0) + 1 AS n FROM messages WHERE conversation_id = %s AND tenant_id = %s",
+                       (conversation_id, tenant_id)).fetchone()["n"]
+    row = conn.execute(
+        """INSERT INTO messages (tenant_id, conversation_id, seq, direction, author, text, language, reply_key)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id, seq""",
+        (tenant_id, conversation_id, seq, direction, "customer" if inbound else (author or "agent"),
+         text, language, reply_key),
+    ).fetchone()
+    if inbound:
+        append_event(conn, tenant_id, case["id"], "message_received", "customer",
+                     {"message_id": row["id"], "seq": row["seq"], "language": language})
+    else:
+        append_event(conn, tenant_id, case["id"], "message_sent", "agent",
+                     {"message_id": row["id"], "seq": row["seq"], "reply_key": reply_key})
+    return dict(row)
+
+
+def messages(conn, tenant_id: int, conversation_id) -> list[dict]:
+    _conversation_case(conn, tenant_id, conversation_id)
+    return conn.execute(
+        "SELECT id, seq, direction, author, text, text_purged_at, language, reply_key, released_at, withheld_at,"
+        " created_at FROM messages WHERE conversation_id = %s AND tenant_id = %s ORDER BY seq",
+        (conversation_id, tenant_id),
+    ).fetchall()
+
+
+# ---- personal data retention ----------------------------------------------------------------
+
+def purge_personal_data(conn, tenant_id: int, case_id) -> bool:
+    """remove everything that can identify the customer, keep everything that proves what happened.
+    deleted or blanked: contact row, message text, the pending proposal, payloads of closed intents.
+    kept: events (they hold no personal data), message rows without text, intent status and timing.
+
+    refuses a case that is still live or has an open write, because the payload of an open intent
+    must stay byte-identical for a retry. returns False when there was nothing left to do, so
+    running it twice is harmless. the whole thing is one savepoint: a failure half way leaves the
+    case exactly as it was, even if the caller commits afterwards."""
+    with conn.transaction():
+        case = lock_case(conn, tenant_id, case_id)
+        if case["pii_purged_at"] is not None:
+            return False
+        if State(case["state"]) not in TERMINAL:
+            raise PurgeBlocked(f"case is {case['state']}")
+        if open_intent(conn, tenant_id, case_id) is not None:
+            raise PurgeBlocked("open intent")
+        contacts = conn.execute("DELETE FROM case_contact WHERE case_id = %s AND tenant_id = %s",
+                                (case_id, tenant_id)).rowcount
+        msgs = conn.execute(
+            """UPDATE messages m SET text = NULL, text_purged_at = now()
+               FROM conversations c
+               WHERE m.conversation_id = c.id AND m.tenant_id = c.tenant_id
+                 AND c.case_id = %s AND c.tenant_id = %s AND m.text IS NOT NULL""",
+            (case_id, tenant_id),
+        ).rowcount
+        ints = conn.execute(
+            "UPDATE intents SET payload = %s WHERE case_id = %s AND tenant_id = %s AND payload <> %s",
+            (Jsonb({"redacted": True}), case_id, tenant_id, Jsonb({"redacted": True})),
+        ).rowcount
+        had_proposal = case["proposal"] is not None
+        conn.execute("UPDATE cases SET proposal = NULL, pii_purged_at = now() WHERE id = %s AND tenant_id = %s",
+                     (case_id, tenant_id))
+        append_event(conn, tenant_id, case_id, "pii_purged", "system",
+                     {"messages": msgs, "contacts": contacts, "intents": ints, "proposal_cleared": had_proposal})
+    return True
+
+
+def purge_expired(conn, tenant_id: int, retention_days: int | None, now=None) -> dict:
+    """purge every finished case of this tenant whose last activity is at least `retention_days`
+    old. unset retention purges nothing (config reports it). each case is its own savepoint, so one
+    failure does not stop the rest, and failures are reported by case id and error class only."""
+    if retention_days is None:
+        return {"purged": [], "failed": [], "skipped": "retention_unset"}
+    terminal = [st.value for st in TERMINAL]
+    rows = conn.execute(
+        """SELECT c.id FROM cases c
+           WHERE c.tenant_id = %(t)s AND c.pii_purged_at IS NULL AND c.state = ANY(%(terminal)s)
+             AND greatest(c.updated_at, coalesce((SELECT max(m.created_at) FROM messages m
+                                                   JOIN conversations v ON v.id = m.conversation_id AND v.tenant_id = m.tenant_id
+                                                  WHERE v.case_id = c.id AND v.tenant_id = c.tenant_id), c.updated_at))
+                 <= coalesce(%(now)s, now()) - make_interval(days => %(days)s)
+           ORDER BY c.updated_at""",
+        {"t": tenant_id, "terminal": terminal, "now": now, "days": retention_days},
+    ).fetchall()
+    purged, failed = [], []
+    for r in rows:
+        try:
+            if purge_personal_data(conn, tenant_id, r["id"]):
+                purged.append(r["id"])
+        except Exception as e:  # noqa: BLE001 - reported, never re-raised with data attached
+            failed.append((r["id"], type(e).__name__))
+    return {"purged": purged, "failed": failed, "skipped": None}

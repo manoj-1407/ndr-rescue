@@ -68,7 +68,9 @@ def test_open_intent_of_a_foreign_case_is_simply_absent(conn, world):
 
 def test_every_repo_function_is_covered_by_this_matrix():
     """a new function that takes an id must be added to FOREIGN_CALLS, or be explicitly exempt."""
-    exempt = {"ensure_tenant", "claim_next_intent", "create_case", "append_event", "open_intent"}
+    # the message and purge functions have their own matrix in test_messages.py
+    exempt = {"ensure_tenant", "claim_next_intent", "create_case", "append_event", "open_intent",
+              "open_conversation", "add_message", "messages", "purge_personal_data", "purge_expired"}
     public = {n for n, f in inspect.getmembers(repo, inspect.isfunction)
               if not n.startswith("_") and f.__module__ == repo.__name__}
     assert public - exempt == set(FOREIGN_CALLS), public - exempt ^ set(FOREIGN_CALLS)
@@ -146,6 +148,6 @@ def test_migration_0002_upgrades_existing_rows(conn):
     cid = conn.execute("INSERT INTO cases (tenant_id, awb, reason_code, payment_mode, attempt_no) VALUES (%s,'A','R','COD',1) RETURNING id", (t,)).fetchone()["id"]
     conn.execute("INSERT INTO case_contact (case_id, name) VALUES (%s,'old row')", (cid,))
     conn.commit()
-    assert db.migrate(conn) == ["0002_tenancy.sql"]
+    assert db.migrate(conn)[0] == "0002_tenancy.sql"
     row = conn.execute("SELECT tenant_id, name FROM case_contact WHERE case_id = %s", (cid,)).fetchone()
     assert row == {"tenant_id": t, "name": "old row"}

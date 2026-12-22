@@ -167,10 +167,10 @@ def test_lost_response_flow_reuses_the_same_intent_id(conn):
     conn.commit()
     claimed = repo.claim_next_intent(conn)
     assert claimed["id"] == iid
-    repo.settle_intent(conn, t, iid, "unknown", {"why": "timeout"})
+    repo.settle_intent(conn, t, iid, "unknown", {"error_code": "timeout"})
     assert case_row(conn, cid)["state"] == "uncertain"
     repo.settle_intent(conn, t, iid, "sent")                      # retry: same row, same key
-    repo.settle_intent(conn, t, iid, "confirmed", {"read_back": "ok"})
+    repo.settle_intent(conn, t, iid, "confirmed", {"readback": "present"})
     conn.commit()
     row = conn.execute("SELECT * FROM intents WHERE case_id = %s", (cid,)).fetchall()
     assert len(row) == 1 and row[0]["id"] == iid and row[0]["attempts"] == 2
