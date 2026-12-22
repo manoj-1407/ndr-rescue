@@ -12,6 +12,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from . import events
+from .crypto import Keyring, Secret
 from .policy import CaseSnapshot, Proposal
 from .states import State, TERMINAL, IllegalTransition, apply_opt_out, check_transition
 
@@ -34,6 +35,10 @@ class ConversationNotFound(Exception):
 
 
 class PurgeBlocked(Exception):
+    pass
+
+
+class NoCredential(Exception):
     pass
 
 
@@ -379,3 +384,60 @@ def purge_expired(conn, tenant_id: int, retention_days: int | None, now=None) ->
         except Exception as e:  # noqa: BLE001 - reported, never re-raised with data attached
             failed.append((r["id"], type(e).__name__))
     return {"purged": purged, "failed": failed, "skipped": None}
+
+
+# ---- tenant credentials -----------------------------------------------------------------------
+
+def store_credential(conn, tenant_id: int, secret: Secret, keyring: Keyring) -> None:
+    """encrypt and replace this tenant's tms credential. the evaluator path calls this on every
+    start request, so a restarted worker can still act for the tenant."""
+    key_id, blob = keyring.encrypt(secret, tenant_id)
+    n = conn.execute(
+        """UPDATE tenants SET credential_ciphertext = %s, credential_key_id = %s,
+                  credential_stored_at = now(), credential_used_at = now()
+           WHERE id = %s""",
+        (blob, key_id, tenant_id),
+    ).rowcount
+    if n == 0:
+        raise CaseNotFound(f"tenant {tenant_id}")
+
+
+def load_credential(conn, tenant_id: int, keyring: Keyring) -> Secret:
+    """the one place a credential is decrypted. call it right before the outbound request."""
+    row = conn.execute(
+        "UPDATE tenants SET credential_used_at = now() WHERE id = %s"
+        " RETURNING credential_ciphertext, credential_key_id", (tenant_id,)).fetchone()
+    if row is None or row["credential_ciphertext"] is None:
+        raise NoCredential(f"tenant {tenant_id}")
+    return keyring.decrypt(row["credential_key_id"], row["credential_ciphertext"], tenant_id)
+
+
+def clear_idle_credentials(conn, retention_days: int | None) -> int:
+    """drop ciphertext not used for `retention_days`. unset retention clears nothing. this is a
+    maintenance sweep across tenants by nature; it names no tenant and reads no plaintext."""
+    if retention_days is None:
+        return 0
+    return conn.execute(
+        """UPDATE tenants SET credential_ciphertext = NULL, credential_key_id = NULL, credential_stored_at = NULL
+           WHERE credential_ciphertext IS NOT NULL
+             AND credential_used_at <= now() - make_interval(days => %s)""",
+        (retention_days,),
+    ).rowcount
+
+
+def rotate_credentials(conn, keyring: Keyring, limit: int = 100) -> int:
+    """re-encrypt credentials written under an older key with the active one. a maintenance sweep
+    across tenants; each row is decrypted under its own tenant id, so a row can never be rewritten
+    for a different tenant. rows another worker holds are skipped. returns how many were rotated."""
+    rows = conn.execute(
+        """SELECT id, credential_ciphertext, credential_key_id FROM tenants
+           WHERE credential_ciphertext IS NOT NULL AND credential_key_id <> %s
+           ORDER BY id LIMIT %s FOR UPDATE SKIP LOCKED""",
+        (keyring.active, limit),
+    ).fetchall()
+    for r in rows:
+        secret = keyring.decrypt(r["credential_key_id"], r["credential_ciphertext"], r["id"])
+        key_id, blob = keyring.encrypt(secret, r["id"])
+        conn.execute("UPDATE tenants SET credential_ciphertext = %s, credential_key_id = %s WHERE id = %s",
+                     (blob, key_id, r["id"]))
+    return len(rows)

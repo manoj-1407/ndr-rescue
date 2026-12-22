@@ -3,7 +3,7 @@ import os
 
 from fastapi import FastAPI
 
-from . import config
+from . import config, crypto
 from .pii import install_log_redaction
 
 
@@ -16,6 +16,7 @@ def create_app() -> FastAPI:
     install_log_redaction()
     settings = config.load(os.environ)
     config.require_startup(settings, os.environ.get("APP_ENV"))
+    crypto.require_startup(os.environ, os.environ.get("APP_ENV"))
     app = FastAPI(title="ndr-rescue")
     app.state.settings = settings
 

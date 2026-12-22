@@ -70,7 +70,9 @@ def test_every_repo_function_is_covered_by_this_matrix():
     """a new function that takes an id must be added to FOREIGN_CALLS, or be explicitly exempt."""
     # the message and purge functions have their own matrix in test_messages.py
     exempt = {"ensure_tenant", "claim_next_intent", "create_case", "append_event", "open_intent",
-              "open_conversation", "add_message", "messages", "purge_personal_data", "purge_expired"}
+              "open_conversation", "add_message", "messages", "purge_personal_data", "purge_expired",
+              # credentials: matrix in test_crypto.py; the two sweeps are cross-tenant by design
+              "store_credential", "load_credential", "clear_idle_credentials", "rotate_credentials"}
     public = {n for n, f in inspect.getmembers(repo, inspect.isfunction)
               if not n.startswith("_") and f.__module__ == repo.__name__}
     assert public - exempt == set(FOREIGN_CALLS), public - exempt ^ set(FOREIGN_CALLS)
@@ -78,7 +80,7 @@ def test_every_repo_function_is_covered_by_this_matrix():
 
 def test_every_tenant_scoped_function_takes_the_tenant_first():
     for name, f in inspect.getmembers(repo, inspect.isfunction):
-        if name.startswith("_") or f.__module__ != repo.__name__ or name in {"ensure_tenant", "claim_next_intent"}:
+        if name.startswith("_") or f.__module__ != repo.__name__ or name in {"ensure_tenant", "claim_next_intent", "clear_idle_credentials", "rotate_credentials"}:
             continue
         params = list(inspect.signature(f).parameters)
         assert params[1] == "tenant_id", f"{name}{params[:3]} must take tenant_id right after conn"

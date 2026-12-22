@@ -13,6 +13,7 @@ Dellivery NDR rescue, India AI Open round 2. Work in progress.
 | tenant isolation (composite keys, tenant-scoped repo) | done, tested against real postgres |
 | business settings (no defaults, classes a to d, production startup check) | done, tested |
 | conversations, messages, allow-listed event payloads, personal-data purge | done, tested against real postgres |
+| tenant credential encryption (AES-256-GCM, rotation, retention) | done, tested against real postgres; not yet wired to the evaluator path |
 | eval endpoints | contract stubs only, no agent behind them |
 | tms adapter | blocked, needs the tms docs, nothing guessed |
 | discovery doc | blocked, written from the transcript after the tms docs |
@@ -46,3 +47,4 @@ what the owner decided. the owner must read and be able to explain every file be
 | 2026-12-22 | migrations/0002, app/repo.py, tests/test_tenancy.py | composite tenant keys, tenant-scoped repo, isolation matrix | approved the design; to read every repo function before submission |
 | 2026-12-22 | app/config.py, policy.py changes | settings loader, policy reads limits from it | chose the four failure classes, to supply the real values from the client |
 | 2026-12-22 | migrations/0003, app/events.py, repo messages and purge | event payload models, message store, retention purge | chose what may enter the audit log and what purge keeps |
+| 2026-12-22 | app/crypto.py, migrations/0004, repo credential functions | encryption, keyring, rotation, tests | chose env-held keys, tenant id as associated data, no escrow |
