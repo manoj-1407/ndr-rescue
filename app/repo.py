@@ -11,7 +11,8 @@ import uuid
 import psycopg
 from psycopg.types.json import Jsonb
 
-from . import events
+from . import jobs
+from .eventlog import append_event
 from .crypto import Keyring, Secret
 from .policy import CaseSnapshot, Proposal
 from .states import State, TERMINAL, IllegalTransition, apply_opt_out, check_transition
@@ -89,13 +90,6 @@ def create_case(conn, tenant_id: int, awb: str, reason_code: str, payment_mode: 
     return row["id"]
 
 
-def append_event(conn, tenant_id: int, case_id, kind: str, actor: str, data: dict | None = None) -> None:
-    conn.execute(
-        "INSERT INTO events (case_id, tenant_id, kind, actor, data) VALUES (%s,%s,%s,%s,%s)",
-        (case_id, tenant_id, kind, actor, Jsonb(events.validate(kind, data))),
-    )
-
-
 def lock_case(conn, tenant_id: int, case_id) -> dict:
     row = conn.execute("SELECT * FROM cases WHERE id = %s AND tenant_id = %s FOR UPDATE",
                        (case_id, tenant_id)).fetchone()
@@ -143,6 +137,9 @@ def confirm_and_create_intent(conn, tenant_id: int, case_id, kind: str, payload:
     ).fetchone()
     append_event(conn, tenant_id, case_id, "intent_created", "policy",
                  {"intent_id": str(row["id"]), "kind": kind, "supersedes": str(supersedes) if supersedes else None})
+    # outbox: the job that will execute the write commits with the intent, or neither exists
+    jobs.enqueue(conn, tenant_id, "execute_intent", {"intent_id": str(row["id"])}, case_id=case_id,
+                 dedupe_key=f"execute_intent:{row['id']}", max_attempts=5)
     _move(conn, case, State.WRITE_PENDING, "policy", "customer_confirmed")
     conn.execute("UPDATE cases SET proposal = NULL WHERE id = %s AND tenant_id = %s", (case_id, tenant_id))
     return row["id"]
@@ -165,17 +162,17 @@ def supersede_pending_intent(conn, tenant_id: int, case_id) -> uuid.UUID | None:
     return intent["id"]
 
 
-def claim_next_intent(conn) -> dict | None:
-    """worker entry point, the one function that is not tenant scoped: it pops the oldest pending
-    intent of any tenant and returns the row, whose `tenant_id` the worker then uses for everything
-    else. SKIP LOCKED means parallel workers never take the same row, and a row held by a crashed
-    worker is released when its transaction dies. replaced by the jobs table in increment 5."""
-    return conn.execute(
-        """UPDATE intents SET status = 'sent', sent_at = now(), attempts = attempts + 1
-           WHERE id = (SELECT id FROM intents WHERE status = 'pending'
-                       ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1)
-           RETURNING *"""
-    ).fetchone()
+def begin_send(conn, tenant_id: int, intent_id) -> bool:
+    """first step of executing a write: pending -> sent, recorded before the tms is called. returns
+    True only for the call that made the move. False means a previous run already got this far, so
+    the write may have reached the tms and this run must read back instead of writing again."""
+    probe = conn.execute("SELECT status FROM intents WHERE id = %s AND tenant_id = %s", (intent_id, tenant_id)).fetchone()
+    if probe is None:
+        raise IntentNotFound(str(intent_id))
+    if probe["status"] != "pending":
+        return False
+    settle_intent(conn, tenant_id, intent_id, "sent")
+    return True
 
 
 def settle_intent(conn, tenant_id: int, intent_id, status: str, evidence: dict | None = None) -> None:
@@ -193,8 +190,10 @@ def settle_intent(conn, tenant_id: int, intent_id, status: str, evidence: dict |
     closes = status in ("confirmed", "failed")
     conn.execute(
         "UPDATE intents SET status = %s, closed_at = CASE WHEN %s THEN now() ELSE closed_at END,"
-        " attempts = attempts + CASE WHEN %s = 'sent' THEN 1 ELSE 0 END WHERE id = %s AND tenant_id = %s",
-        (status, closes, status, intent_id, tenant_id),
+        " attempts = attempts + CASE WHEN %s = 'sent' THEN 1 ELSE 0 END,"
+        " sent_at = CASE WHEN %s = 'sent' THEN coalesce(sent_at, now()) ELSE sent_at END"
+        " WHERE id = %s AND tenant_id = %s",
+        (status, closes, status, status, intent_id, tenant_id),
     )
     append_event(conn, tenant_id, case["id"], f"intent_{status}", "tms" if status != "sent" else "system",
                  {"intent_id": str(intent_id), **(evidence or {})})

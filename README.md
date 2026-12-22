@@ -14,6 +14,7 @@ Dellivery NDR rescue, India AI Open round 2. Work in progress.
 | business settings (no defaults, classes a to d, production startup check) | done, tested |
 | conversations, messages, allow-listed event payloads, personal-data purge | done, tested against real postgres |
 | tenant credential encryption (AES-256-GCM, rotation, retention) | done, tested against real postgres; not yet wired to the evaluator path |
+| durable jobs and worker (leases, fencing, backoff, dead-letter, graceful stop) | done, tested against real postgres; only the purge handler exists, execute_intent waits for the tms |
 | eval endpoints | contract stubs only, no agent behind them |
 | tms adapter | blocked, needs the tms docs, nothing guessed |
 | discovery doc | blocked, written from the transcript after the tms docs |
@@ -48,3 +49,4 @@ what the owner decided. the owner must read and be able to explain every file be
 | 2026-12-22 | app/config.py, policy.py changes | settings loader, policy reads limits from it | chose the four failure classes, to supply the real values from the client |
 | 2026-12-22 | migrations/0003, app/events.py, repo messages and purge | event payload models, message store, retention purge | chose what may enter the audit log and what purge keeps |
 | 2026-12-22 | app/crypto.py, migrations/0004, repo credential functions | encryption, keyring, rotation, tests | chose env-held keys, tenant id as associated data, no escrow |
+| 2026-12-22 | migrations/0005, app/jobs.py, app/worker.py, app/eventlog.py | job queue, worker loop, outbox for intent writes, log privacy tests | chose at-least-once with fenced completion, error codes instead of messages |

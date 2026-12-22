@@ -44,6 +44,7 @@ FOREIGN_CALLS = {
     "settle_intent": (lambda c, b, case, intent: repo.settle_intent(c, b, intent, "sent"), repo.IntentNotFound),
     "set_opted_out": (lambda c, b, case, intent: repo.set_opted_out(c, b, case), repo.CaseNotFound),
     "record_outbound": (lambda c, b, case, intent: repo.record_outbound(c, b, case, "x"), repo.CaseNotFound),
+    "begin_send": (lambda c, b, case, intent: repo.begin_send(c, b, intent), repo.IntentNotFound),
     "snapshot": (lambda c, b, case, intent: repo.snapshot(c, b, case), repo.CaseNotFound),
     "timeline": (lambda c, b, case, intent: repo.timeline(c, b, case), repo.CaseNotFound),
 }
@@ -69,7 +70,7 @@ def test_open_intent_of_a_foreign_case_is_simply_absent(conn, world):
 def test_every_repo_function_is_covered_by_this_matrix():
     """a new function that takes an id must be added to FOREIGN_CALLS, or be explicitly exempt."""
     # the message and purge functions have their own matrix in test_messages.py
-    exempt = {"ensure_tenant", "claim_next_intent", "create_case", "append_event", "open_intent",
+    exempt = {"ensure_tenant", "create_case", "append_event", "open_intent",
               "open_conversation", "add_message", "messages", "purge_personal_data", "purge_expired",
               # credentials: matrix in test_crypto.py; the two sweeps are cross-tenant by design
               "store_credential", "load_credential", "clear_idle_credentials", "rotate_credentials"}
@@ -80,7 +81,7 @@ def test_every_repo_function_is_covered_by_this_matrix():
 
 def test_every_tenant_scoped_function_takes_the_tenant_first():
     for name, f in inspect.getmembers(repo, inspect.isfunction):
-        if name.startswith("_") or f.__module__ != repo.__name__ or name in {"ensure_tenant", "claim_next_intent", "clear_idle_credentials", "rotate_credentials"}:
+        if name.startswith("_") or f.__module__ != repo.__name__ or name in {"ensure_tenant", "clear_idle_credentials", "rotate_credentials"}:
             continue
         params = list(inspect.signature(f).parameters)
         assert params[1] == "tenant_id", f"{name}{params[:3]} must take tenant_id right after conn"

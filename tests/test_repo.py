@@ -151,7 +151,7 @@ def test_an_intent_that_left_for_the_tms_cannot_be_superseded(conn, status):
     t, cid = new_case(conn)
     iid = repo.confirm_and_create_intent(conn, t, cid, "reschedule", PAYLOAD)
     conn.commit()
-    repo.claim_next_intent(conn)
+    repo.begin_send(conn, t, iid)
     if status == "unknown":
         repo.settle_intent(conn, t, iid, "unknown")
     conn.commit()
@@ -165,8 +165,8 @@ def test_lost_response_flow_reuses_the_same_intent_id(conn):
     t, cid = new_case(conn)
     iid = repo.confirm_and_create_intent(conn, t, cid, "reschedule", PAYLOAD)
     conn.commit()
-    claimed = repo.claim_next_intent(conn)
-    assert claimed["id"] == iid
+    assert repo.begin_send(conn, t, iid) is True
+
     repo.settle_intent(conn, t, iid, "unknown", {"error_code": "timeout"})
     assert case_row(conn, cid)["state"] == "uncertain"
     repo.settle_intent(conn, t, iid, "sent")                      # retry: same row, same key
@@ -180,7 +180,7 @@ def test_lost_response_flow_reuses_the_same_intent_id(conn):
 def test_rto_confirmation_lands_in_its_own_state(conn):
     t, cid = new_case(conn)
     iid = repo.confirm_and_create_intent(conn, t, cid, "rto", {})
-    repo.claim_next_intent(conn)
+    repo.begin_send(conn, t, iid)
     repo.settle_intent(conn, t, iid, "confirmed")
     conn.commit()
     assert case_row(conn, cid)["state"] == "rto_confirmed"
@@ -189,11 +189,11 @@ def test_rto_confirmation_lands_in_its_own_state(conn):
 def test_failed_writes_go_back_to_the_customer_or_to_a_human(conn):
     t, a = new_case(conn, "A")
     ia = repo.confirm_and_create_intent(conn, t, a, "address_update", {})
-    repo.claim_next_intent(conn)
+    repo.begin_send(conn, t, ia)
     repo.settle_intent(conn, t, ia, "failed")
     t, b = new_case(conn, "B")
     ib = repo.confirm_and_create_intent(conn, t, b, "reschedule", PAYLOAD)
-    repo.claim_next_intent(conn)
+    repo.begin_send(conn, t, ib)
     repo.settle_intent(conn, t, ib, "unknown")
     repo.settle_intent(conn, t, ib, "failed")
     conn.commit()
@@ -208,7 +208,7 @@ def test_illegal_intent_moves_are_refused(conn):
     with pytest.raises(IllegalIntentMove):
         repo.settle_intent(conn, t, iid, "confirmed")  # pending -> confirmed skips the send
     conn.rollback()
-    repo.claim_next_intent(conn)
+    repo.begin_send(conn, t, iid)
     repo.settle_intent(conn, t, iid, "confirmed")
     conn.commit()
     with pytest.raises(IllegalIntentMove):
@@ -230,7 +230,7 @@ def test_stop_during_an_active_reschedule_blocks_messages_but_not_the_verified_w
     with pytest.raises(OptedOut):
         repo.record_outbound(conn, t, cid, "write_started")
     conn.rollback()
-    repo.claim_next_intent(conn)
+    repo.begin_send(conn, t, iid)
     repo.settle_intent(conn, t, iid, "confirmed")
     conn.commit()
     row = case_row(conn, cid)
@@ -310,31 +310,10 @@ def test_a_reminder_can_never_follow_a_stop(conn):
         assert not [e for e in ev if e["kind"] == "outbound" and e["id"] > stop_id], i
 
 
-def test_parallel_workers_claim_each_intent_exactly_once(conn):
-    ids = set()
-    for i in range(20):
-        t, cid = new_case(conn, awb=f"W{i}")
-        ids.add(repo.confirm_and_create_intent(conn, t, cid, "reschedule", PAYLOAD))
-        conn.commit()
-
-    def worker(c):
-        mine = []
-        while (row := repo.claim_next_intent(c)) is not None:
-            mine.append(row["id"])
-            c.commit()
-        return mine
-
-    res = in_threads([worker] * 6)
-    claimed = [i for r in res for i in r]
-    assert sorted(claimed) == sorted(ids), "every intent claimed, none twice"
-    conn.rollback()
-    assert conn.execute("SELECT count(*) AS n FROM intents WHERE status = 'sent' AND attempts = 1").fetchone()["n"] == 20
-
-
 def test_concurrent_settlement_of_the_same_intent_has_one_winner(conn):
     t, cid = new_case(conn)
     iid = repo.confirm_and_create_intent(conn, t, cid, "reschedule", PAYLOAD)
-    repo.claim_next_intent(conn)
+    repo.begin_send(conn, t, iid)
     conn.commit()
     res = in_threads([lambda c: repo.settle_intent(c, t, iid, "confirmed")] * 5)
     assert sum(1 for r in res if r is None) == 1, res

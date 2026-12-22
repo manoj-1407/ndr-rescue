@@ -106,6 +106,13 @@ class DecisionRecorded(_M):
     to_state: State | None = None
 
 
+class JobDead(_M):
+    job_id: uuid.UUID
+    job_kind: Code
+    error_code: Code
+    attempts: int = Field(ge=0)
+
+
 class PiiPurged(_M):
     messages: int = Field(ge=0)
     contacts: int = Field(ge=0)
@@ -129,6 +136,7 @@ KINDS: dict[str, type[_M]] = {
     "interpretation": InterpretationRecorded,
     "decision": DecisionRecorded,
     "pii_purged": PiiPurged,
+    "job_dead": JobDead,
 }
 
 
