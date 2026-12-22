@@ -73,6 +73,15 @@ class IntentSettled(_M):
 class OptOut(_M):
     state_before: State
     state_after: State
+    # what stop did to messages, in the same transaction
+    cancelled: int = Field(default=0, ge=0)        # queued sends that will never start
+    withheld: int = Field(default=0, ge=0)         # accepted but unreleased, now never shown
+    dispatching: int = Field(default=0, ge=0)      # already handed to a channel, cannot be recalled
+
+
+class ReleaseRecorded(_M):
+    released: list[int] = []
+    withheld: list[int] = []
 
 
 class Outbound(_M):
@@ -137,6 +146,7 @@ KINDS: dict[str, type[_M]] = {
     "decision": DecisionRecorded,
     "pii_purged": PiiPurged,
     "job_dead": JobDead,
+    "release": ReleaseRecorded,
 }
 
 

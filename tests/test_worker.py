@@ -154,7 +154,7 @@ def test_purge_job_on_a_live_case_fails_without_touching_it(conn):
     j = enq(conn, tt, case_id=cid, n=1)
     worker({"purge_pii": purge_pii_handler}).run_once()
     assert status(conn, tt, j)["status"] == "dead" and status(conn, tt, j)["last_error_code"] == "PurgeBlocked"
-    assert repo.messages(conn, tt, conv)[0]["text"] == "hello there"
+    assert repo.operator_messages(conn, tt, conv)[0]["text"] == "hello there"
 
 
 def test_parallel_workers_run_every_job_once(conn, t):

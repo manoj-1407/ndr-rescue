@@ -211,15 +211,18 @@ def settle_intent(conn, tenant_id: int, intent_id, status: str, evidence: dict |
               "tms", "write_failed")
 
 
-def set_opted_out(conn, tenant_id: int, case_id, source: str = "customer") -> State:
+def set_opted_out(conn, tenant_id: int, case_id, source: str = "customer", extra: dict | None = None) -> State:
+    """the consent flag and its timestamp. clock_timestamp() is taken after the case lock, so it is
+    ordered with release(): a release that got the lock first has an earlier released_at."""
     case = lock_case(conn, tenant_id, case_id)
     before = State(case["state"])
     new_state, _ = apply_opt_out(before)
-    conn.execute("UPDATE cases SET opted_out = true, state = %s, updated_at = now() WHERE id = %s AND tenant_id = %s",
+    conn.execute("UPDATE cases SET opted_out = true, opted_out_at = coalesce(opted_out_at, clock_timestamp()),"
+                 " state = %s, updated_at = now() WHERE id = %s AND tenant_id = %s",
                  (new_state.value, case_id, tenant_id))
     if not case["opted_out"]:
         append_event(conn, tenant_id, case_id, "opt_out", source,
-                     {"state_before": before.value, "state_after": new_state.value})
+                     {"state_before": before.value, "state_after": new_state.value, **(extra or {})})
     return new_state
 
 
@@ -284,21 +287,30 @@ def _conversation_case(conn, tenant_id: int, conversation_id):
     return row["case_id"]
 
 
+OPT_OUT_ACK = "opt_out_ack"
+
+
 def add_message(conn, tenant_id: int, conversation_id, direction: str, text: str,
-                language: str | None = None, reply_key: str | None = None, author: str | None = None) -> dict:
-    """append one message under the case lock, so seq is gapless and ordered. outbound messages are
-    created unreleased; making them visible is the job of the release door (increment 6)."""
+                language: str | None = None, reply_key: str | None = None, author: str | None = None,
+                outbound_message_id=None, _is_ack: bool = False) -> dict:
+    """append one message under the case lock, so seq is gapless and ordered. an outbound message is
+    created unreleased and only becomes visible through outbound.release(). if the customer has
+    already opted out it is created withheld, except the single acknowledgement stop writes."""
     if not text:
         raise ValueError("empty message")
+    if reply_key == OPT_OUT_ACK and not _is_ack:
+        raise ValueError("the opt-out acknowledgement is written by stop only")
     case = lock_case(conn, tenant_id, _conversation_case(conn, tenant_id, conversation_id))
     inbound = direction == "inbound"
     seq = conn.execute("SELECT coalesce(max(seq), 0) + 1 AS n FROM messages WHERE conversation_id = %s AND tenant_id = %s",
                        (conversation_id, tenant_id)).fetchone()["n"]
+    withheld = (not inbound) and case["opted_out"] and not _is_ack
     row = conn.execute(
-        """INSERT INTO messages (tenant_id, conversation_id, seq, direction, author, text, language, reply_key)
-           VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id, seq""",
+        """INSERT INTO messages (tenant_id, conversation_id, seq, direction, author, text, language, reply_key,
+                                 outbound_message_id, withheld_at)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s, CASE WHEN %s THEN clock_timestamp() END) RETURNING id, seq, withheld_at""",
         (tenant_id, conversation_id, seq, direction, "customer" if inbound else (author or "agent"),
-         text, language, reply_key),
+         text, language, reply_key, outbound_message_id, withheld),
     ).fetchone()
     if inbound:
         append_event(conn, tenant_id, case["id"], "message_received", "customer",
@@ -309,7 +321,9 @@ def add_message(conn, tenant_id: int, conversation_id, direction: str, text: str
     return dict(row)
 
 
-def messages(conn, tenant_id: int, conversation_id) -> list[dict]:
+def operator_messages(conn, tenant_id: int, conversation_id) -> list[dict]:
+    """every message including unreleased and withheld ones, for the operator console and tests.
+    never a customer-facing path: customers get messages from outbound.release() only."""
     _conversation_case(conn, tenant_id, conversation_id)
     return conn.execute(
         "SELECT id, seq, direction, author, text, text_purged_at, language, reply_key, released_at, withheld_at,"
