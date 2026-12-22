@@ -10,6 +10,7 @@ Dellivery NDR rescue, India AI Open round 2. Work in progress.
 | pii tokeniser, prompt guard, log scrubbing | done, tested |
 | state machine, policy engine | done, tested |
 | postgres schema, intents, locking | done, tested against real postgres |
+| tenant isolation (composite keys, tenant-scoped repo) | done, tested against real postgres |
 | eval endpoints | contract stubs only, no agent behind them |
 | tms adapter | blocked, needs the tms docs, nothing guessed |
 | discovery doc | blocked, written from the transcript after the tms docs |
@@ -40,3 +41,4 @@ what the owner decided. the owner must read and be able to explain every file be
 | 2026-12-21 | app/eval_api.py, app/main.py | stub and contract tests | fixed contract came from the brief |
 | 2026-12-21 | ARCHITECTURE.md | draft | to review and edit before submission |
 | 2026-12-21 | docs/design.md (v1, v2) | schema and design proposals, hosting comparison, revision after review | to review; nothing in it is built until approved |
+| 2026-12-22 | migrations/0002, app/repo.py, tests/test_tenancy.py | composite tenant keys, tenant-scoped repo, isolation matrix | approved the design; to read every repo function before submission |
