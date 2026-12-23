@@ -20,7 +20,7 @@ from typing import Callable
 from . import config, dates, eventlog, outbound, policy, repo, replies
 from .crypto import Keyring, Secret, lookup_hash
 from .executor import Executor
-from .interpret import Interpreter, detect_language
+from .interpret import Interpreter, carry_address, detect_language
 from .llm_input import CaseContext
 from .pii import KnownPII, PIILeak
 from .policy import Action, CaseSnapshot
@@ -139,7 +139,10 @@ class Service:
         conv = conn.execute("SELECT id FROM conversations WHERE case_id = %s AND tenant_id = %s", (case_id, tenant)).fetchone()["id"]
         hist = self._history(conn, tenant, conv)
         try:
-            return self.d.interpreter.interpret(ctx, hist, text)
+            interp = self.d.interpreter.interpret(ctx, hist, text)
+            if interp is not None:
+                interp = carry_address([t for who, t in hist if who == "customer"], interp)
+            return interp
         except PIILeak:
             log.error("interpretation blocked by the pii guard case=%s", case_id)     # ids only
             return None

@@ -112,10 +112,18 @@ _MESSAGING = re.compile(
 )
 
 
+# "my phone was off, send it tomorrow" is a delivery request, not a stop: take the phone-is-off phrases out
+# before looking for a stop word. a real "stop messaging me" still matches.
+_PHONE_OFF = re.compile(r"(phone|mobile|फ़ोन|फोन|मोबाइल|போன்)\s*(switched\s*off|band|बंद|off)", re.I)
+
+
 def is_opt_out(text: str) -> bool:
     if _STOP_ONLY.match(text):
         return True
-    return bool(_STOP_WORD.search(text) and _MESSAGING.search(text))
+    t = _PHONE_OFF.sub(" ", text)
+    if re.search(r"(?<!\w)(stop|நிறுத்து|रुको)(?!\w)", t, re.I) and len(t.split()) <= 3:
+        return True                              # "please stop", "நிறுத்து stop"
+    return bool(_STOP_WORD.search(t) and _MESSAGING.search(t))
 
 
 _PIN_NEAR = re.compile(r"(?<!\d)\d{5,7}(?!\d)")

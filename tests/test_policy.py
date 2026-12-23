@@ -339,3 +339,11 @@ def test_eligibility_is_rechecked_at_send_time():
     assert next_followup(waiting(State.CONFIRMING), due, REM, ESC).action is Action.NONE
     assert next_followup(waiting(State.WRITE_PENDING), due, REM, ESC).action is Action.NONE
     assert next_followup(waiting(State.RESOLVED), due, REM, ESC).action is Action.NONE
+
+
+def test_phone_off_is_a_delivery_request_not_a_stop():
+    from app.policy import is_opt_out
+    for t in ("माफ़ कीजिए, फ़ोन बंद था। कल शाम को भेज दीजिए।", "Sorry phone band tha. kal dopahar ko bhej do", "my phone was switched off, please send it again"):
+        assert not is_opt_out(t), t
+    for t in ("stop bhejna band karo", "please stop", "STOP sending me messages", "नियम stop"):
+        assert is_opt_out(t), t

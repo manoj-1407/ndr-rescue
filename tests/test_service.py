@@ -17,7 +17,7 @@ KEY = Secret("sandbox-key-for-tests-0000")
 
 
 def ndr(**kw):
-    base = dict(awb="AWB1", attempt_no=1, reason_code="CUSTOMER_NOT_REACHABLE", payment_mode="cod", brand="boAt",
+    base = dict(awb="AWB1", attempt_no=1, reason_code="CUSTOMER_NOT_REACHABLE", payment_mode="COD", brand="boAt",
                 preferred_language=None, customer_name="Asha Rao", phone="9876543210",
                 line1="12 MG Road", city="Pune", pincode="411001")
     base.update(kw)

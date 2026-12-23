@@ -9,7 +9,7 @@ from app import jobs, repo
 from app.jobs import BadJob, JobNotFound, LeaseLost, RetryPolicy
 from tests.test_repo import PAYLOAD, in_threads, new_case
 
-T0 = datetime.now(timezone.utc) + timedelta(minutes=1)   # relative: jobs are created at the real now()
+T0 = datetime.now(timezone.utc) + timedelta(hours=1)   # relative: jobs are created at the real now()
 LEASE = timedelta(seconds=30)
 POLICY = RetryPolicy(base=timedelta(seconds=10), cap=timedelta(minutes=5))
 

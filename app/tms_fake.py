@@ -21,6 +21,7 @@ class FakeTms:
         self.serviceable: set[str] = set()
         self.lookup_down = False
         self.pincode_calls: list[str] = []
+        self.requests: dict[str, tuple[str, dict]] = {}   # idempotency key -> (kind, payload) as sent
 
     def add_case(self, case: NdrCase) -> None:
         self.cases[case.awb] = case
@@ -53,6 +54,7 @@ class FakeTms:
         with self._lock:
             key = request.idempotency_key
             self.write_calls.append(key)
+            self.requests[key] = (request.kind, dict(request.payload))
             behaviour = self.write_plan.pop(0) if self.write_plan else "ok"
             if behaviour == "ok":
                 self._apply(key)
