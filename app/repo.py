@@ -74,12 +74,14 @@ def ensure_tenant(conn, key_hash: str) -> int:
 
 
 def create_case(conn, tenant_id: int, awb: str, reason_code: str, payment_mode: str, attempt_no: int,
-                ndr_id: str | None = None, contact: dict | None = None) -> uuid.UUID:
+                ndr_id: str | None = None, contact: dict | None = None, brand: str | None = None,
+                language: str | None = None) -> uuid.UUID:
+    """one case per (tenant, awb, attempt_no). asking again for the same attempt returns the same case."""
     row = conn.execute(
-        """INSERT INTO cases (tenant_id, awb, ndr_id, reason_code, payment_mode, attempt_no)
-           VALUES (%s,%s,%s,%s,%s,%s)
-           ON CONFLICT (tenant_id, awb) DO UPDATE SET awb = EXCLUDED.awb RETURNING id, (xmax = 0) AS inserted""",
-        (tenant_id, awb, ndr_id, reason_code, payment_mode, attempt_no),
+        """INSERT INTO cases (tenant_id, awb, ndr_id, reason_code, payment_mode, attempt_no, brand, language)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+           ON CONFLICT (tenant_id, awb, attempt_no) DO UPDATE SET awb = EXCLUDED.awb RETURNING id, (xmax = 0) AS inserted""",
+        (tenant_id, awb, ndr_id, reason_code, payment_mode, attempt_no, brand, language),
     ).fetchone()
     if row["inserted"]:
         if contact:
@@ -516,3 +518,43 @@ def rotate_credentials(conn, keyring: Keyring, limit: int = 100) -> int:
         conn.execute("UPDATE tenants SET credential_ciphertext = %s, credential_key_id = %s WHERE id = %s",
                      (blob, key_id, r["id"]))
     return len(rows)
+
+
+# ---- small helpers for the conversation service ----------------------------------------------
+
+def resolve_conversation(conn, conversation_id) -> tuple[int, uuid.UUID]:
+    """(tenant_id, case_id) of a conversation, for the evaluator route that only knows the id. the id is
+    an unguessable uuid handed out at start, a bearer capability; everything after this call is tenant
+    scoped. the one lookup by id alone, kept in one place on purpose."""
+    row = conn.execute("SELECT tenant_id, case_id FROM conversations WHERE id = %s", (conversation_id,)).fetchone()
+    if row is None:
+        raise ConversationNotFound(str(conversation_id))
+    return row["tenant_id"], row["case_id"]
+
+
+def bump_counter(conn, tenant_id: int, case_id, column: str, reset: bool = False) -> None:
+    if column not in ("clarify_count", "pincode_rejections"):
+        raise ValueError(column)
+    lock_case(conn, tenant_id, case_id)
+    conn.execute(f"UPDATE cases SET {column} = CASE WHEN %s THEN 0 ELSE {column} + 1 END, updated_at = now()"
+                 " WHERE id = %s AND tenant_id = %s", (reset, case_id, tenant_id))
+
+
+def set_language(conn, tenant_id: int, case_id, language: str) -> None:
+    lock_case(conn, tenant_id, case_id)
+    conn.execute("UPDATE cases SET language = %s WHERE id = %s AND tenant_id = %s", (language, case_id, tenant_id))
+
+
+def case_info(conn, tenant_id: int, case_id) -> dict:
+    row = conn.execute("SELECT awb, brand, language, reason_code, state, opted_out FROM cases"
+                       " WHERE id = %s AND tenant_id = %s", (case_id, tenant_id)).fetchone()
+    if row is None:
+        raise CaseNotFound(str(case_id))
+    return row
+
+
+def known_contact(conn, tenant_id: int, case_id) -> dict:
+    """the personal details we already hold, for the pii guard in front of the model."""
+    case_info(conn, tenant_id, case_id)          # a foreign case is not found, not "no contact"
+    return conn.execute("SELECT name, phone, line1, city, pincode FROM case_contact WHERE case_id = %s AND tenant_id = %s",
+                        (case_id, tenant_id)).fetchone() or {}

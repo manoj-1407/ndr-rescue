@@ -59,6 +59,32 @@ class ReadResult:
     error_code: str | None = None
 
 
+@dataclass(frozen=True)
+class NdrCase:
+    """what we need to know about a failed delivery to talk to the customer. these are the fields the
+    application wants, not the tms schema: the adapter fills them from whatever the tms really returns."""
+    awb: str
+    attempt_no: int
+    reason_code: str
+    payment_mode: str
+    brand: str | None = None
+    preferred_language: str | None = None
+    customer_name: str | None = field(default=None, repr=False)
+    phone: str | None = field(default=None, repr=False)
+    line1: str | None = field(default=None, repr=False)
+    city: str | None = field(default=None, repr=False)
+    pincode: str | None = field(default=None, repr=False)
+
+
+class TmsUnavailable(Exception):
+    """the tms could not be asked right now (timeout, 5xx, throttled). says nothing about the awb."""
+
+
 class TmsPort(Protocol):
     def write(self, request: IntentRequest) -> WriteResult: ...
     def read_back(self, request: IntentRequest) -> ReadResult: ...
+    def get_ndr_case(self, awb: str) -> NdrCase | None:
+        """the current failed attempt for an awb, None if the tms has no such shipment or no open failure.
+        raises TmsUnavailable when it could not be asked."""
+    def check_pincode(self, pincode: str) -> bool | None:
+        """True serviceable, False not serviceable, None if the tms could not say."""

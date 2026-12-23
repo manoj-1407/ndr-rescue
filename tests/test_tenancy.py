@@ -49,6 +49,10 @@ FOREIGN_CALLS = {
     "note_write_ack": (lambda c, b, case, intent: repo.note_write_ack(c, b, intent), repo.IntentNotFound),
     "record_readback": (lambda c, b, case, intent: repo.record_readback(c, b, intent, "absent"), repo.IntentNotFound),
     "mark_needs_review": (lambda c, b, case, intent: repo.mark_needs_review(c, b, intent, "x"), repo.IntentNotFound),
+    "set_language": (lambda c, b, case, intent: repo.set_language(c, b, case, "en"), repo.CaseNotFound),
+    "bump_counter": (lambda c, b, case, intent: repo.bump_counter(c, b, case, "clarify_count"), repo.CaseNotFound),
+    "case_info": (lambda c, b, case, intent: repo.case_info(c, b, case), repo.CaseNotFound),
+    "known_contact": (lambda c, b, case, intent: repo.known_contact(c, b, case), repo.CaseNotFound),
     "snapshot": (lambda c, b, case, intent: repo.snapshot(c, b, case), repo.CaseNotFound),
     "timeline": (lambda c, b, case, intent: repo.timeline(c, b, case), repo.CaseNotFound),
 }
@@ -77,7 +81,8 @@ def test_every_repo_function_is_covered_by_this_matrix():
     exempt = {"ensure_tenant", "create_case", "append_event", "open_intent",
               "open_conversation", "add_message", "operator_messages", "purge_personal_data", "purge_expired",
               # credentials: matrix in test_crypto.py; the two sweeps are cross-tenant by design
-              "store_credential", "load_credential", "clear_idle_credentials", "rotate_credentials"}
+              "store_credential", "load_credential", "clear_idle_credentials", "rotate_credentials",
+              "resolve_conversation"}   # the one lookup by id alone, see its docstring and test_service
     public = {n for n, f in inspect.getmembers(repo, inspect.isfunction)
               if not n.startswith("_") and f.__module__ == repo.__name__}
     assert public - exempt == set(FOREIGN_CALLS), public - exempt ^ set(FOREIGN_CALLS)
@@ -85,7 +90,7 @@ def test_every_repo_function_is_covered_by_this_matrix():
 
 def test_every_tenant_scoped_function_takes_the_tenant_first():
     for name, f in inspect.getmembers(repo, inspect.isfunction):
-        if name.startswith("_") or f.__module__ != repo.__name__ or name in {"ensure_tenant", "clear_idle_credentials", "rotate_credentials"}:
+        if name.startswith("_") or f.__module__ != repo.__name__ or name in {"ensure_tenant", "clear_idle_credentials", "rotate_credentials", "resolve_conversation"}:
             continue
         params = list(inspect.signature(f).parameters)
         assert params[1] == "tenant_id", f"{name}{params[:3]} must take tenant_id right after conn"
