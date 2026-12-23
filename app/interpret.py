@@ -29,7 +29,7 @@ _DEVANAGARI = re.compile(r"[\u0900-\u097F]")
 _TAMIL = re.compile(r"[\u0B80-\u0BFF]")
 _HINGLISH = re.compile(
     r"\b(hai|hain|nahi|nahin|nhi|haan|han|ji|kal|parso|aaj|mera|meri|mujhe|kar|karo|karna|chahiye|"
-    r"bhejo|bhej|ghar|paas|subah|dopahar|shaam|raat|wapas|mat|abhi|kripya|aap|tum|ka|ke|ki|ko|se|mein|me)\b",
+    r"bhejo|bhej|bhejna|band|ghar|paas|subah|dopahar|shaam|raat|wapas|mat|abhi|kripya|aap|tum|ka|ke|ki|ko|se|mein|me)\b",
     re.I,
 )
 

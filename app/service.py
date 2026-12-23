@@ -105,7 +105,9 @@ class Service:
             was_opted_out = case["opted_out"]
             inbound = repo.add_message(conn, tenant, conversation_id, "inbound", text, language=detect_language(text))
             if policy.is_opt_out(text) and not was_opted_out:
-                outbound.stop(conn, tenant, case_id)
+                lang = self._language(conn, tenant, case_id, case["language"], None, text) \
+                    if detect_language(text) == "en" else detect_language(text)
+                outbound.stop(conn, tenant, case_id, ack_text=replies.render("opt_out_ack", lang), ack_language=lang)
                 shown = outbound.release(conn, tenant, conversation_id)
                 conn.commit()
                 return [m["text"] for m in shown]
@@ -208,7 +210,7 @@ class Service:
         if dec.supersedes_open_intent:
             repo.supersede_pending_intent(conn, tenant, case_id)
         if dec.action is Action.OPT_OUT:                      # model-detected stop the rules missed
-            outbound.stop(conn, tenant, case_id)
+            outbound.stop(conn, tenant, case_id, ack_text=replies.render("opt_out_ack", lang), ack_language=lang)
             shown = outbound.release(conn, tenant, conv)
             conn.commit()
             return [m["text"] for m in shown]

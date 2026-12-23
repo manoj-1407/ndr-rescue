@@ -83,7 +83,8 @@ def _sync_outbound_status(conn, tenant_id, released_ids, withheld_ids) -> None:
                      (withheld_ids, tenant_id))
 
 
-def stop(conn, tenant_id: int, case_id, source: str = "customer") -> State:
+def stop(conn, tenant_id: int, case_id, source: str = "customer", ack_text: str | None = None,
+         ack_language: str | None = None) -> State:
     """the customer said stop. one transaction under the case lock: set the flag, cancel sends that
     have not started, withhold messages that are accepted but not shown, count anything already
     dispatching, and write the single acknowledgement (unreleased: the caller's release shows it).
@@ -112,8 +113,8 @@ def stop(conn, tenant_id: int, case_id, source: str = "customer") -> State:
         has_ack = conn.execute("SELECT 1 FROM messages WHERE conversation_id = %s AND tenant_id = %s AND reply_key = %s",
                                (conv["id"], tenant_id, OPT_OUT_ACK)).fetchone()
         if not has_ack:
-            repo.add_message(conn, tenant_id, conv["id"], "outbound", "ok, we will not message you again.",
-                             reply_key=OPT_OUT_ACK, _is_ack=True)
+            repo.add_message(conn, tenant_id, conv["id"], "outbound", ack_text or "ok, we will not message you again.",
+                             language=ack_language, reply_key=OPT_OUT_ACK, _is_ack=True)
     return new_state
 
 

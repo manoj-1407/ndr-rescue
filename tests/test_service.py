@@ -193,3 +193,12 @@ def test_multi_field_address_asks_render_in_every_language():
         for combo in combinations(fields, n):
             for lang in replies.LANGS:
                 assert replies.render("ask_address_" + "_".join(combo), lang)
+
+
+@pytest.mark.parametrize("text,needle", [("STOP", "will not message"), ("stop bhejna band karo", "nahi karenge"),
+                                         ("मैसेज भेजना बंद करो stop", "दोबारा"), ("நிறுத்து stop", "அனுப்ப மாட்டோம்")])
+def test_stop_ack_is_in_the_customers_language(env, text, needle):
+    svc, fake, conn = env
+    cid, _ = svc.start("AWB1", KEY)
+    out = svc.message(cid, text)
+    assert len(out) == 1 and needle in out[0]
