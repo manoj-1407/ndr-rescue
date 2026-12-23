@@ -21,6 +21,7 @@ Dellivery NDR rescue, India AI Open round 2. Work in progress.
 | conversation service: start, message, pincode checks, confirm-then-write, inline executor, replies in en/hinglish/hi/ta, rule interpreter | done against the fake tms, tested. hi and ta wording needs a native reader. no real model client (no key) |
 | evaluator routes on the real service, hmac tenant lookup, encrypted key storage, release-door-only responses; 503 until the tms adapter exists | done, tested against the fake tms |
 | execute_intent worker handler (tells the customer once when the worker finishes a write), follow-up handler (one reminder, then escalation, re-checks stop under the case lock), runner process (`python -m app.runner`) | done, tested against the fake tms |
+| model interpreter: http client to the messages api behind the pii guard, forced tool output, spans cut from the original text, rules fallback; tms port contract tests | client and contract tests done; NOT run against the live api (no key, no route) |
 | eval endpoints | contract stubs only, no agent behind them |
 | tms adapter | blocked, needs the tms docs, nothing guessed |
 | discovery doc | blocked, written from the transcript after the tms docs |
@@ -63,3 +64,4 @@ what the owner decided. the owner must read and be able to explain every file be
 | 2026-12-23 | app/eval_api.py, app/wiring.py, tests/test_eval_contract.py | routes on the real service, wiring from env, contract and log tests | kept the two routes and shapes exactly; 503 instead of fake data when no adapter |
 | 2026-12-23 | app/handlers.py, app/runner.py, tests/test_handlers.py | worker handlers, followup scheduling, runner | chose to let the request path report an outcome when it can, and the worker only when it finished the write |
 | 2026-12-23 | app/evalharness.py, eval/paraphrases.jsonl, docs/evaluation.md, interpreter and opt-out fixes | gold replay harness, 53 paraphrases, interpreter fixes from failure lists | fixed the phone-off false stop (real bug the gold set exposed); reported first-run and post-fix numbers separately |
+| 2026-12-23 | app/llm_anthropic.py, FallbackInterpreter, tests/test_model_interpreter.py, tests/test_tms_contract.py | model client over httpx, fallback, port contract suite | no sdk dependency; model id and key only from env, never a default |

@@ -17,6 +17,7 @@ from pydantic import ValidationError
 
 from . import policy
 from .llm_input import CaseContext, LLMClient, build_llm_input
+from .pii import PIILeak
 from .policy import Interpretation
 
 
@@ -200,3 +201,23 @@ class ModelInterpreter:
             return Interpretation.model_validate(fields)
         except (ValidationError, KeyError, TypeError, ValueError, AttributeError):
             return None
+
+
+class FallbackInterpreter:
+    """model first, rules when the model is down, slow or answers badly. the customer always gets an
+    answer, and the safety-critical intents (stop, abuse) are also caught by the rules."""
+
+    def __init__(self, primary: Interpreter, fallback: Interpreter):
+        self.primary, self.fallback = primary, fallback
+
+    def interpret(self, ctx: CaseContext, history: list[tuple[str, str]], text: str) -> Interpretation | None:
+        rule = self.fallback.interpret(ctx, history, text)
+        if rule is not None and rule.intent in ("opt_out", "abusive"):
+            return rule                       # deterministic, no model call for the cases that must never depend on one
+        try:
+            got = self.primary.interpret(ctx, history, text)
+        except PIILeak:
+            raise
+        except Exception:  # noqa: BLE001
+            got = None
+        return got if got is not None else rule

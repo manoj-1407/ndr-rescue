@@ -221,6 +221,14 @@ def run(path: str, outdir: str, interpreter: Interpreter | None = None, settings
 
 
 if __name__ == "__main__":
-    rep = run(sys.argv[1], sys.argv[2])
+    import os
+    interp = None
+    if "--model" in sys.argv:
+        from .wiring import interpreter_from_env
+        interp = interpreter_from_env(os.environ)      # needs ANTHROPIC_API_KEY and INTERPRETER_MODEL
+        price = float(os.environ["USD_PER_MODEL_CALL"]) if os.environ.get("USD_PER_MODEL_CALL") else None
+    else:
+        price = None
+    rep = run(sys.argv[1], sys.argv[2], interpreter=interp, usd_per_model_call=price)
     print(json.dumps({k: v for k, v in rep.items() if k != "failures"}, indent=1))
     print("failures:", len(rep["failures"]))
