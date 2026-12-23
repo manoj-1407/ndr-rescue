@@ -17,6 +17,7 @@ Dellivery NDR rescue, India AI Open round 2. Work in progress.
 | durable jobs and worker (leases, fencing, backoff, dead-letter, graceful stop) | done, tested against real postgres; only the purge handler exists, execute_intent waits for the tms |
 | release door and stop (single visibility path, withheld/cancelled accounting, one acknowledgement) | done, tested with races on real postgres; not yet behind the evaluator routes |
 | intent immutability (db triggers), executor with read-back reconciliation, needs_review, fake tms port | done, tested against real postgres and a fake tms; no real tms adapter, nothing guessed |
+| reconcile settings (provisional 5 / 5s / 60s) and per-key tms rate limiter | done, tested |
 | eval endpoints | contract stubs only, no agent behind them |
 | tms adapter | blocked, needs the tms docs, nothing guessed |
 | discovery doc | blocked, written from the transcript after the tms docs |
@@ -54,3 +55,4 @@ what the owner decided. the owner must read and be able to explain every file be
 | 2026-12-22 | migrations/0005, app/jobs.py, app/worker.py, app/eventlog.py | job queue, worker loop, outbox for intent writes, log privacy tests | chose at-least-once with fenced completion, error codes instead of messages |
 | 2026-12-22 | migrations/0006, app/outbound.py, tests/test_release.py | release door, stop, initiated-send protocol, 40-round race tests | chose to state the guarantee on release and to document the external-delivery gap |
 | 2026-12-23 | migrations/0007, app/executor.py, app/tms_port.py, app/tms_fake.py, app/metrics.py | intent guard, write/reconcile lifecycle, port contract, fake tms, outcome counts | chose the three read-back outcomes and that confirmation needs a read-back |
+| 2026-12-23 | app/rate_limit.py, config.load_reconcile | token bucket per tenant key, reconcile settings | owner set the provisional numbers; 30 per minute came from the kick-off call |

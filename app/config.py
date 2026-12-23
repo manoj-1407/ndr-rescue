@@ -134,6 +134,45 @@ def load(env: Mapping[str, str]) -> Settings:
     )
 
 
+@dataclass(frozen=True)
+class Reconcile:
+    """how hard to try to confirm a write. these are engineering settings, not client business rules:
+    the values below were set by the project owner as provisional and every one can be overridden."""
+    max_attempts: int = 5
+    backoff_base: timedelta = timedelta(seconds=5)
+    backoff_cap: timedelta = timedelta(seconds=60)      # jitter is fixed at 50-100% of each wait
+    tms_requests_per_minute: int = 30                   # the kick-off call said 30 per minute per key
+    issues: tuple[Issue, ...] = ()
+
+
+def load_reconcile(env: Mapping[str, str]) -> Reconcile:
+    d = Reconcile()
+    issues: list[Issue] = []
+
+    def num(name, default, minimum=1):
+        raw = env.get(name)
+        if raw is None or raw.strip() == "":
+            return default
+        try:
+            v = int(raw.strip())
+        except ValueError:
+            issues.append(Issue(INVALID, name, "E", "not an integer"))
+            return default
+        if v < minimum:
+            issues.append(Issue(INVALID, name, "E", f"must be >= {minimum}"))
+            return default
+        return v
+
+    attempts = num("RECONCILE_MAX_ATTEMPTS", d.max_attempts)
+    base = num("RECONCILE_BACKOFF_BASE_SECONDS", int(d.backoff_base.total_seconds()))
+    cap = num("RECONCILE_BACKOFF_CAP_SECONDS", int(d.backoff_cap.total_seconds()))
+    if cap < base:
+        issues.append(Issue(INVALID, "RECONCILE_BACKOFF_CAP_SECONDS", "E", "must not be below the base"))
+        base, cap = int(d.backoff_base.total_seconds()), int(d.backoff_cap.total_seconds())
+    rpm = num("TMS_REQUESTS_PER_MINUTE", d.tms_requests_per_minute)
+    return Reconcile(attempts, timedelta(seconds=base), timedelta(seconds=cap), rpm, tuple(issues))
+
+
 def require_startup(settings: Settings, app_env: str | None) -> None:
     """production refuses to boot on a class B problem; other environments only get the warning
     through /healthz."""
