@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import Callable
 
 from . import config, dates, eventlog, outbound, policy, repo, replies
@@ -81,9 +81,20 @@ class Service:
                 if info["state"] == State.DETECTED.value:
                     repo.transition(conn, tenant, case_id, State.CONTACTED, "system", "first_contact")
                 self._say(conn, tenant, case_id, conv, "first_contact", text, lang)
+            self.schedule_followup(conn, tenant, case_id, d.settings.reminder_after)
             out = outbound.release(conn, tenant, conv)
             conn.commit()
             return str(conv), [m["text"] for m in out]
+
+    def schedule_followup(self, conn, tenant, case_id, wait) -> None:
+        """one follow-up check per wait period. an unset wait (config class C) schedules nothing:
+        silence is the safe way to be wrong. the handler re-checks everything when it runs."""
+        if wait is None:
+            return
+        from . import jobs
+        n = conn.execute("SELECT reminder_count AS n FROM cases WHERE id = %s AND tenant_id = %s", (case_id, tenant)).fetchone()["n"]
+        jobs.enqueue(conn, tenant, "followup", {}, case_id=case_id, dedupe_key=f"followup:{case_id}:{n}",
+                     max_attempts=3, available_at=datetime.now(timezone.utc) + wait)
 
     # ---- one customer message ------------------------------------------------------------------
     def message(self, conversation_id, text: str) -> list[str]:
@@ -259,8 +270,8 @@ class Service:
         conn.commit()
         return [m["text"] for m in out]
 
-    def _say(self, conn, tenant, case_id, conv, key: str, text: str, lang: str) -> None:
-        repo.record_outbound(conn, tenant, case_id, key)
+    def _say(self, conn, tenant, case_id, conv, key: str, text: str, lang: str, reminder: bool = False) -> None:
+        repo.record_outbound(conn, tenant, case_id, key, reminder=reminder)
         repo.add_message(conn, tenant, conv, "outbound", text, language=lang, reply_key=key)
 
 

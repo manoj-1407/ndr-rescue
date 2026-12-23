@@ -20,6 +20,7 @@ Dellivery NDR rescue, India AI Open round 2. Work in progress.
 | reconcile settings (provisional 5 / 5s / 60s) and per-key tms rate limiter | done, tested |
 | conversation service: start, message, pincode checks, confirm-then-write, inline executor, replies in en/hinglish/hi/ta, rule interpreter | done against the fake tms, tested. hi and ta wording needs a native reader. no real model client (no key) |
 | evaluator routes on the real service, hmac tenant lookup, encrypted key storage, release-door-only responses; 503 until the tms adapter exists | done, tested against the fake tms |
+| execute_intent worker handler (tells the customer once when the worker finishes a write), follow-up handler (one reminder, then escalation, re-checks stop under the case lock), runner process (`python -m app.runner`) | done, tested against the fake tms |
 | eval endpoints | contract stubs only, no agent behind them |
 | tms adapter | blocked, needs the tms docs, nothing guessed |
 | discovery doc | blocked, written from the transcript after the tms docs |
@@ -60,3 +61,4 @@ what the owner decided. the owner must read and be able to explain every file be
 | 2026-12-23 | app/rate_limit.py, config.load_reconcile | token bucket per tenant key, reconcile settings | owner set the provisional numbers; 30 per minute came from the kick-off call |
 | 2026-12-23 | migrations/0008, app/service.py, app/replies.py, app/interpret.py, repo helpers | conversation service, reply templates in four languages, rule-based interpreter, tests | chose fixed templates over model-written replies, and one release per turn; hi/ta text is mine and unreviewed by a native speaker |
 | 2026-12-23 | app/eval_api.py, app/wiring.py, tests/test_eval_contract.py | routes on the real service, wiring from env, contract and log tests | kept the two routes and shapes exactly; 503 instead of fake data when no adapter |
+| 2026-12-23 | app/handlers.py, app/runner.py, tests/test_handlers.py | worker handlers, followup scheduling, runner | chose to let the request path report an outcome when it can, and the worker only when it finished the write |
