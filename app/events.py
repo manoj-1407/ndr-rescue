@@ -70,6 +70,12 @@ class IntentSettled(_M):
     error_code: Code | None = None
 
 
+class IntentReadback(_M):
+    intent_id: uuid.UUID
+    readback: Literal["present", "absent", "inconclusive"]
+    reconcile_attempts: int = Field(ge=0)
+
+
 class OptOut(_M):
     state_before: State
     state_after: State
@@ -138,6 +144,9 @@ KINDS: dict[str, type[_M]] = {
     "intent_unknown": IntentSettled,
     "intent_confirmed": IntentSettled,
     "intent_failed": IntentSettled,
+    "intent_needs_review": IntentSettled,
+    "intent_write_acked": IntentSettled,
+    "intent_readback": IntentReadback,
     "opt_out": OptOut,
     "outbound": Outbound,
     "message_received": MessageReceived,

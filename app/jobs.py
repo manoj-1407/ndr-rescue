@@ -62,6 +62,7 @@ class Job:
     case_id: uuid.UUID | None
     payload: dict
     attempts: int
+    max_attempts: int
     lease_token: uuid.UUID
 
 
@@ -105,7 +106,7 @@ def claim(conn, worker_id: str, lease: timedelta, now: datetime | None = None) -
                        WHERE (status = 'queued' AND available_at <= coalesce(%(now)s, now()))
                           OR (status = 'running' AND lease_expires_at < coalesce(%(now)s, now()))
                        ORDER BY available_at FOR UPDATE SKIP LOCKED LIMIT 1)
-           RETURNING id, tenant_id, kind, case_id, payload, attempts, lease_token""",
+           RETURNING id, tenant_id, kind, case_id, payload, attempts, max_attempts, lease_token""",
         {"w": worker_id, "now": now, "lease": lease},
     ).fetchone()
     return None if row is None else Job(**row)

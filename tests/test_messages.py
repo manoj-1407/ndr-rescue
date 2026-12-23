@@ -204,10 +204,14 @@ def test_purge_refuses_a_live_case_and_changes_nothing(conn):
 
 
 def test_purge_refuses_while_a_write_is_open(conn):
-    t, cid, conv, iid = full_case(conn)
-    conn.execute("UPDATE intents SET status = 'unknown', closed_at = NULL WHERE id = %s", (iid,))
+    t, cid, conv = make_case(conn, awb="OPEN", state=State.CONFIRMING)
+    iid = repo.confirm_and_create_intent(conn, t, cid, "address_update", {"line1": LINE1, "pincode": "411021"})
+    repo.begin_send(conn, t, iid)
+    repo.settle_intent(conn, t, iid, "unknown")
+    repo.mark_needs_review(conn, t, iid, "window_unknown")     # a person owns it, the intent is not finished
+    repo.transition(conn, t, cid, State.CLOSED)
     conn.commit()
-    with pytest.raises(repo.PurgeBlocked):
+    with pytest.raises(repo.PurgeBlocked, match="unfinished intent"):
         repo.purge_personal_data(conn, t, cid)
     conn.rollback()
     assert conn.execute("SELECT payload FROM intents WHERE id = %s", (iid,)).fetchone()["payload"]["line1"] == LINE1

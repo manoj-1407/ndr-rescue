@@ -23,8 +23,10 @@ OPEN_INTENT = ("pending", "sent", "unknown")
 INTENT_EDGES = {
     "pending": {"sent", "superseded", "cancelled"},
     "sent": {"confirmed", "failed", "unknown"},
-    "unknown": {"confirmed", "failed", "sent"},
+    "unknown": {"confirmed", "failed", "sent", "needs_review"},
+    "needs_review": {"confirmed", "failed"},   # a person decides; the database enforces the same table
 }
+INTENT_CLOSED = ("confirmed", "failed", "superseded", "cancelled")
 
 
 class CaseNotFound(Exception):
@@ -165,19 +167,25 @@ def supersede_pending_intent(conn, tenant_id: int, case_id) -> uuid.UUID | None:
 def begin_send(conn, tenant_id: int, intent_id) -> bool:
     """first step of executing a write: pending -> sent, recorded before the tms is called. returns
     True only for the call that made the move. False means a previous run already got this far, so
-    the write may have reached the tms and this run must read back instead of writing again."""
-    probe = conn.execute("SELECT status FROM intents WHERE id = %s AND tenant_id = %s", (intent_id, tenant_id)).fetchone()
+    the write may have reached the tms and this run must read back instead of writing again. the
+    status is read under the case lock, so two workers cannot both see `pending`."""
+    probe = conn.execute("SELECT case_id FROM intents WHERE id = %s AND tenant_id = %s", (intent_id, tenant_id)).fetchone()
     if probe is None:
         raise IntentNotFound(str(intent_id))
-    if probe["status"] != "pending":
+    lock_case(conn, tenant_id, probe["case_id"])
+    status = conn.execute("SELECT status FROM intents WHERE id = %s AND tenant_id = %s FOR UPDATE",
+                          (intent_id, tenant_id)).fetchone()["status"]
+    if status != "pending":
         return False
     settle_intent(conn, tenant_id, intent_id, "sent")
     return True
 
 
-def settle_intent(conn, tenant_id: int, intent_id, status: str, evidence: dict | None = None) -> None:
-    """record what happened to a write. `confirmed` must come from a tms read-back, not from a
-    2xx alone; that rule belongs to the executor, this function only enforces legal moves."""
+def settle_intent(conn, tenant_id: int, intent_id, status: str, evidence: dict | None = None,
+                  via: str = "readback") -> None:
+    """record what happened to a write, along the legal edges only (the database checks the same
+    table). `confirmed` needs proof: a read-back that said `present`, or a person's decision
+    (`via="operator"`, only from needs_review). a 2xx alone never gets here."""
     probe = conn.execute("SELECT case_id FROM intents WHERE id = %s AND tenant_id = %s",
                          (intent_id, tenant_id)).fetchone()
     if probe is None:
@@ -187,15 +195,25 @@ def settle_intent(conn, tenant_id: int, intent_id, status: str, evidence: dict |
                           (intent_id, tenant_id)).fetchone()
     if status not in INTENT_EDGES.get(intent["status"], set()):
         raise IllegalIntentMove(f"{intent['status']} -> {status}")
+    if status == "confirmed":
+        if via == "operator":
+            if intent["status"] != "needs_review":
+                raise IllegalIntentMove("operator confirmation is for needs_review only")
+        elif (evidence or {}).get("readback") != "present":
+            raise IllegalIntentMove("confirmed needs a read-back that found the change")
     closes = status in ("confirmed", "failed")
     conn.execute(
         "UPDATE intents SET status = %s, closed_at = CASE WHEN %s THEN now() ELSE closed_at END,"
         " attempts = attempts + CASE WHEN %s = 'sent' THEN 1 ELSE 0 END,"
-        " sent_at = CASE WHEN %s = 'sent' THEN coalesce(sent_at, now()) ELSE sent_at END"
+        " sent_at = CASE WHEN %s = 'sent' THEN coalesce(sent_at, now()) ELSE sent_at END,"
+        " confirmed_via = CASE WHEN %s = 'confirmed' THEN %s ELSE confirmed_via END,"
+        " review_reason = CASE WHEN %s = 'needs_review' THEN %s ELSE review_reason END"
         " WHERE id = %s AND tenant_id = %s",
-        (status, closes, status, status, intent_id, tenant_id),
+        (status, closes, status, status, status, via, status, (evidence or {}).get("error_code"),
+         intent_id, tenant_id),
     )
-    append_event(conn, tenant_id, case["id"], f"intent_{status}", "tms" if status != "sent" else "system",
+    actor = "operator" if via == "operator" and status != "sent" else ("tms" if status not in ("sent", "needs_review") else "system")
+    append_event(conn, tenant_id, case["id"], f"intent_{status}", actor,
                  {"intent_id": str(intent_id), **(evidence or {})})
     state = State(case["state"])
     if status == "confirmed" and state in (State.WRITE_PENDING, State.UNCERTAIN):
@@ -205,10 +223,53 @@ def settle_intent(conn, tenant_id: int, intent_id, status: str, evidence: dict |
         _move(conn, case, State.UNCERTAIN, "system", "response_lost")
     elif status == "sent" and state is State.UNCERTAIN:
         _move(conn, case, State.WRITE_PENDING, "system", "retry_same_key")
-    elif status == "failed":
+    elif status == "needs_review" and state in (State.WRITE_PENDING, State.UNCERTAIN):
+        _move(conn, case, State.ESCALATED, "system", "needs_review")   # a person owns it now
+    elif status == "failed" and state is not State.ESCALATED:
         # a rejected write goes back to the customer; an uncertain one that cannot be verified is a human's
         _move(conn, case, State.COLLECTING if state is State.WRITE_PENDING else State.ESCALATED,
               "tms", "write_failed")
+
+
+def mark_needs_review(conn, tenant_id: int, intent_id, reason: str) -> None:
+    """reconciliation could not establish the outcome. visible on the timeline (intent_needs_review),
+    the case moves to escalated, and the intent is never counted as rescued."""
+    settle_intent(conn, tenant_id, intent_id, "needs_review", {"error_code": reason})
+
+
+def get_intent(conn, tenant_id: int, intent_id) -> dict:
+    """one intent with the awb of its case, for the executor. the payload may hold an address: it goes
+    to the tms port and nowhere else."""
+    row = conn.execute(
+        "SELECT i.*, c.awb FROM intents i JOIN cases c ON c.id = i.case_id AND c.tenant_id = i.tenant_id"
+        " WHERE i.id = %s AND i.tenant_id = %s", (intent_id, tenant_id)).fetchone()
+    if row is None:
+        raise IntentNotFound(str(intent_id))
+    return row
+
+
+def note_write_ack(conn, tenant_id: int, intent_id, status_code: int | None = None) -> None:
+    """the tms said it accepted the write. recorded, not trusted: confirmation still needs a read-back."""
+    probe = get_intent(conn, tenant_id, intent_id)
+    lock_case(conn, tenant_id, probe["case_id"])
+    n = conn.execute("UPDATE intents SET write_ack_at = coalesce(write_ack_at, now()) WHERE id = %s AND tenant_id = %s"
+                     " AND status IN ('sent','unknown')", (intent_id, tenant_id)).rowcount
+    if n:
+        append_event(conn, tenant_id, probe["case_id"], "intent_write_acked", "tms",
+                     {"intent_id": str(intent_id), "status_code": status_code})
+
+
+def record_readback(conn, tenant_id: int, intent_id, verdict: str) -> int:
+    """audit one read-back. anything but `present` counts towards the reconciliation limit. returns
+    the running count."""
+    probe = get_intent(conn, tenant_id, intent_id)
+    lock_case(conn, tenant_id, probe["case_id"])
+    n = conn.execute(
+        "UPDATE intents SET reconcile_attempts = reconcile_attempts + %s WHERE id = %s AND tenant_id = %s"
+        " RETURNING reconcile_attempts", (0 if verdict == "present" else 1, intent_id, tenant_id)).fetchone()["reconcile_attempts"]
+    append_event(conn, tenant_id, probe["case_id"], "intent_readback", "tms",
+                 {"intent_id": str(intent_id), "readback": verdict, "reconcile_attempts": n})
+    return n
 
 
 def set_opted_out(conn, tenant_id: int, case_id, source: str = "customer", extra: dict | None = None) -> State:
@@ -349,8 +410,9 @@ def purge_personal_data(conn, tenant_id: int, case_id) -> bool:
             return False
         if State(case["state"]) not in TERMINAL:
             raise PurgeBlocked(f"case is {case['state']}")
-        if open_intent(conn, tenant_id, case_id) is not None:
-            raise PurgeBlocked("open intent")
+        if conn.execute("SELECT 1 FROM intents WHERE case_id = %s AND tenant_id = %s AND status <> ALL(%s)",
+                        (case_id, tenant_id, list(INTENT_CLOSED))).fetchone() is not None:
+            raise PurgeBlocked("unfinished intent")
         contacts = conn.execute("DELETE FROM case_contact WHERE case_id = %s AND tenant_id = %s",
                                 (case_id, tenant_id)).rowcount
         msgs = conn.execute(

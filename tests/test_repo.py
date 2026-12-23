@@ -181,7 +181,7 @@ def test_rto_confirmation_lands_in_its_own_state(conn):
     t, cid = new_case(conn)
     iid = repo.confirm_and_create_intent(conn, t, cid, "rto", {})
     repo.begin_send(conn, t, iid)
-    repo.settle_intent(conn, t, iid, "confirmed")
+    repo.settle_intent(conn, t, iid, "confirmed", {"readback": "present"})
     conn.commit()
     assert case_row(conn, cid)["state"] == "rto_confirmed"
 
@@ -209,7 +209,7 @@ def test_illegal_intent_moves_are_refused(conn):
         repo.settle_intent(conn, t, iid, "confirmed")  # pending -> confirmed skips the send
     conn.rollback()
     repo.begin_send(conn, t, iid)
-    repo.settle_intent(conn, t, iid, "confirmed")
+    repo.settle_intent(conn, t, iid, "confirmed", {"readback": "present"})
     conn.commit()
     with pytest.raises(IllegalIntentMove):
         repo.settle_intent(conn, t, iid, "sent")       # confirmed is final
@@ -231,7 +231,7 @@ def test_stop_during_an_active_reschedule_blocks_messages_but_not_the_verified_w
         repo.record_outbound(conn, t, cid, "write_started")
     conn.rollback()
     repo.begin_send(conn, t, iid)
-    repo.settle_intent(conn, t, iid, "confirmed")
+    repo.settle_intent(conn, t, iid, "confirmed", {"readback": "present"})
     conn.commit()
     row = case_row(conn, cid)
     assert row["state"] == "resolved" and row["opted_out"]
@@ -315,7 +315,7 @@ def test_concurrent_settlement_of_the_same_intent_has_one_winner(conn):
     iid = repo.confirm_and_create_intent(conn, t, cid, "reschedule", PAYLOAD)
     repo.begin_send(conn, t, iid)
     conn.commit()
-    res = in_threads([lambda c: repo.settle_intent(c, t, iid, "confirmed")] * 5)
+    res = in_threads([lambda c: repo.settle_intent(c, t, iid, "confirmed", {"readback": "present"})] * 5)
     assert sum(1 for r in res if r is None) == 1, res
     assert all(isinstance(r, IllegalIntentMove) for r in res if r is not None)
     assert case_row(conn, cid)["state"] == "resolved"

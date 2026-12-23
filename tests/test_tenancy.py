@@ -45,6 +45,10 @@ FOREIGN_CALLS = {
     "set_opted_out": (lambda c, b, case, intent: repo.set_opted_out(c, b, case), repo.CaseNotFound),
     "record_outbound": (lambda c, b, case, intent: repo.record_outbound(c, b, case, "x"), repo.CaseNotFound),
     "begin_send": (lambda c, b, case, intent: repo.begin_send(c, b, intent), repo.IntentNotFound),
+    "get_intent": (lambda c, b, case, intent: repo.get_intent(c, b, intent), repo.IntentNotFound),
+    "note_write_ack": (lambda c, b, case, intent: repo.note_write_ack(c, b, intent), repo.IntentNotFound),
+    "record_readback": (lambda c, b, case, intent: repo.record_readback(c, b, intent, "absent"), repo.IntentNotFound),
+    "mark_needs_review": (lambda c, b, case, intent: repo.mark_needs_review(c, b, intent, "x"), repo.IntentNotFound),
     "snapshot": (lambda c, b, case, intent: repo.snapshot(c, b, case), repo.CaseNotFound),
     "timeline": (lambda c, b, case, intent: repo.timeline(c, b, case), repo.CaseNotFound),
 }
