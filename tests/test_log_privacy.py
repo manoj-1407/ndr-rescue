@@ -31,13 +31,31 @@ def clean(caplog):
         assert n.lower() not in text, f"{n!r} reached the logs"
 
 
-def test_eval_endpoints_never_log_what_the_customer_or_evaluator_sends(monkeypatch, caplog):
+def test_eval_endpoints_never_log_what_the_customer_or_evaluator_sends(conn, monkeypatch, caplog):
+    from datetime import date
+    from app import db
+    from app.config import Settings
+    from app.executor import Executor
+    from app.interpret import RuleInterpreter
+    from app.service import Deps, Service
+    from app.tms_fake import FakeTms
+    from tests.test_service import ndr
     monkeypatch.setenv("ENABLE_EVAL_ENDPOINTS", "1")
+    fake = FakeTms()
+    fake.add_case(ndr(awb="AWB123456", customer_name=NAME, phone=PHONE, line1=LINE1, pincode="411021"))
+    fake.serviceable = {"411021"}
     from app.main import create_app
-    c = TestClient(create_app())
+    app = create_app()
+    app.state.service = Service(Deps(Keyring({"k1": bytes(32)}, "k1"), b"x" * 32, lambda t: fake, RuleInterpreter(),
+                                     Executor(lambda t: fake, timedelta(minutes=30), 3),
+                                     Settings(max_attempts=3, same_day_slots=frozenset({"evening"})),
+                                     lambda: db.connect(autocommit=False), today=lambda: date(2026, 12, 23)))
+    c = TestClient(app)
     cid = c.post("/api/eval/conversations", json={"awb": "AWB123456", "tms_api_key": KEY}).json()["conversation_id"]
     c.post(f"/api/eval/conversations/{cid}/messages", json={"text": WORDS})
     c.post(f"/api/eval/conversations/{cid}/messages", json={"text": f"{NAME} here, call {PHONE}"})
+    c.post(f"/api/eval/conversations/{cid}/messages", json={"text": f"my address is {LINE1} near temple 411021"})
+    c.post(f"/api/eval/conversations/{cid}/messages", json={"text": "yes"})
     c.post(f"/api/eval/conversations/{cid}/messages", json={"text": "STOP"})
     c.post("/api/eval/conversations/unknown/messages", json={"text": WORDS})
     assert caplog.records, "the test must be observing something"

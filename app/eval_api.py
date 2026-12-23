@@ -3,32 +3,30 @@
   POST /api/eval/conversations                {"awb", "tms_api_key"} -> {"conversation_id", "messages": [{"text"}]}
   POST /api/eval/conversations/{id}/messages  {"text"}               -> {"messages": [{"text"}]}
 
-this is a stub. there is no agent behind it yet and no tms call, because the tms docs are not
-available. what is real: the contract, the flag gating, key handling (hashed on arrival, never
-logged or stored raw) and the deterministic stop path from policy.is_opt_out.
+everything behind them is the real conversation service. the text returned is exactly what
+outbound.release() released in that turn, nothing else. the tms key is wrapped in a Secret on arrival,
+stored encrypted, looked up by HMAC, and never logged.
 """
 from __future__ import annotations
 
-import hashlib
 import logging
-import threading
 import uuid
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from .policy import is_opt_out
+from . import repo
+from .crypto import CryptoConfigError, Secret
+from .service import AwbNotFound, Service, TmsDown
+from .tms_port import TmsNotConfigured
 
 log = logging.getLogger("eval")
 router = APIRouter(prefix="/api/eval")
 
-PLACEHOLDER = "[stub] the delivery agent is not connected yet."
-OPT_OUT_ACK = "You have been opted out. We will not message you again."
-
 
 class StartRequest(BaseModel):
     awb: str = Field(min_length=1)
-    tms_api_key: str = Field(min_length=1)
+    tms_api_key: str = Field(min_length=1, repr=False)
 
 
 class MessageRequest(BaseModel):
@@ -48,33 +46,42 @@ class ReplyResponse(BaseModel):
     messages: list[Msg]
 
 
-# stub state only. the real version keeps this in postgres (cases, events).
-_lock = threading.Lock()
-_conversations: dict[str, dict] = {}
-
-
-def key_hash(tms_api_key: str) -> str:
-    return hashlib.sha256(tms_api_key.encode()).hexdigest()
+def get_service(request: Request) -> Service:
+    """tests override this dependency. in the app the service is built once, on first use, so a
+    missing key fails the request with a config error id instead of keeping the process from starting."""
+    svc = getattr(request.app.state, "service", None)
+    if svc is None:
+        from .wiring import build_service
+        try:
+            svc = request.app.state.service = build_service(settings=request.app.state.settings)
+        except CryptoConfigError as e:
+            log.error("service not configured: %s", str(e).split(":")[0])
+            raise HTTPException(503, "not configured") from None
+    return svc
 
 
 @router.post("/conversations", response_model=StartResponse)
-def start(body: StartRequest) -> StartResponse:
-    cid = str(uuid.uuid4())
-    with _lock:
-        _conversations[cid] = {"awb": body.awb, "tenant": key_hash(body.tms_api_key), "opted_out": False}
-    log.info("conversation started id=%s", cid)  # never the key, never the awb body
-    return StartResponse(conversation_id=cid, messages=[Msg(text=PLACEHOLDER)])
+def start(body: StartRequest, svc: Service = Depends(get_service)) -> StartResponse:
+    try:
+        cid, texts = svc.start(body.awb, Secret(body.tms_api_key))
+    except AwbNotFound:
+        raise HTTPException(404, "unknown awb")
+    except (TmsDown, TmsNotConfigured):
+        raise HTTPException(503, "tms unavailable")
+    log.info("conversation started id=%s", cid)
+    return StartResponse(conversation_id=cid, messages=[Msg(text=t) for t in texts])
 
 
 @router.post("/conversations/{conversation_id}/messages", response_model=ReplyResponse)
-def message(conversation_id: str, body: MessageRequest) -> ReplyResponse:
-    with _lock:
-        conv = _conversations.get(conversation_id)
-        if conv is None:
-            raise HTTPException(404, "unknown conversation")
-        if conv["opted_out"]:
-            return ReplyResponse(messages=[])  # after stop we send nothing, ever
-        if is_opt_out(body.text):
-            conv["opted_out"] = True
-            return ReplyResponse(messages=[Msg(text=OPT_OUT_ACK)])
-    return ReplyResponse(messages=[Msg(text=PLACEHOLDER)])
+def message(conversation_id: str, body: MessageRequest, svc: Service = Depends(get_service)) -> ReplyResponse:
+    try:
+        cid = uuid.UUID(conversation_id)
+    except ValueError:
+        raise HTTPException(404, "unknown conversation")
+    try:
+        texts = svc.message(cid, body.text)
+    except repo.ConversationNotFound:
+        raise HTTPException(404, "unknown conversation")
+    except (TmsDown, TmsNotConfigured):
+        raise HTTPException(503, "tms unavailable")
+    return ReplyResponse(messages=[Msg(text=t) for t in texts])

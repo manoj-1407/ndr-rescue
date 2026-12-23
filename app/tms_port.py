@@ -88,3 +88,7 @@ class TmsPort(Protocol):
         raises TmsUnavailable when it could not be asked."""
     def check_pincode(self, pincode: str) -> bool | None:
         """True serviceable, False not serviceable, None if the tms could not say."""
+
+
+class TmsNotConfigured(Exception):
+    """no adapter for the real tms exists yet (the official spec has not been supplied)."""
