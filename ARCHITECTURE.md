@@ -1,8 +1,7 @@
 # architecture
 
-status: first slice. the tms adapter, the model client, the ops console and the discovery doc are not
-built yet; see "blocked and not started" at the bottom. everything below describes code that exists
-and is tested unless it says otherwise.
+status (24 dec): everything below describes code that exists and is tested against a fake tms unless it says
+otherwise. the real tms adapter, the live model run, deployment and the discovery doc are not done; see the end.
 
 ## how decisions are made here
 
@@ -87,9 +86,21 @@ tests run on a real postgres (row locks do not exist in sqlite). they cover: eig
 - the name of the flag that enables the eval endpoints is `ENABLE_EVAL_ENDPOINTS` here. confirm it against the full brief.
 - sunday behaviour in hidden tests is unknown. if the evaluator says "tomorrow" and tomorrow is a sunday, we ask for another day rather than book one.
 
-## blocked and not started
+## how a turn flows (added after the service layer)
 
-- tms adapter (rate limiter per key, pagination, retries with jitter, idempotency header, read-back reconcile): needs the tms docs. nothing is guessed.
+1. `Service.message`: lock the case, store the inbound text. a stop is decided here by rules, before any model.
+2. interpret outside any lock (model behind the pii guard, rules as fallback). the pincode is checked with the tms
+   outside any lock.
+3. lock again, take a fresh snapshot, `policy.decide`, apply the decision, queue a template reply.
+4. customer said yes: the intent row is created with the case move and the execute job in one transaction, the
+   executor runs inline, the worker finishes it if the tms is slow. the customer is told the outcome once.
+5. `outbound.release` is the only way text reaches the customer, and it re-checks consent under the case lock.
+the model only labels intent, language, confidence and address spans. it never produces dates, tms fields or reply text.
+
+## blocked and not done
+
+- tms adapter: needs the official spec (address update, return confirmation, pincode check, idempotency semantics,
+  read-back and eventual consistency). `tests/test_tms_contract.py` is what it must pass. nothing is guessed.
 - docs/discovery.md: to be written from the kickoff transcript and the tms docs together.
-- model client and the real conversation loop: the interface and prompt guard exist, the client does not.
-- ops console, auth, metrics, evaluation harness, deployment, ci.
+- live model run and its cost per verified rescue; an evaluation set written by someone else.
+- deployment, ci run on github, evaluator flag name, client business values, native review of hindi and tamil.

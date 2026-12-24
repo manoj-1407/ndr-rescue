@@ -1,32 +1,33 @@
 # ndr-rescue
 
-Dellivery NDR rescue, India AI Open round 2. Work in progress.
+Dellivery NDR rescue (India AI Open round 2, forward deployed engineer, build). An agent that talks to customers
+about failed deliveries, asks before it changes anything, writes the change to the TMS, reads it back to confirm,
+and never messages someone who said stop.
 
-## status
+## what works and what does not (24 dec)
 
 | area | state |
 |---|---|
-| date resolver | done, tested (en, hinglish, hindi, tamil) |
-| pii tokeniser, prompt guard, log scrubbing | done, tested |
-| state machine, policy engine | done, tested |
-| postgres schema, intents, locking | done, tested against real postgres |
-| tenant isolation (composite keys, tenant-scoped repo) | done, tested against real postgres |
-| business settings (no defaults, classes a to d, production startup check) | done, tested |
-| conversations, messages, allow-listed event payloads, personal-data purge | done, tested against real postgres |
-| tenant credential encryption (AES-256-GCM, rotation, retention) | done, tested against real postgres; not yet wired to the evaluator path |
-| durable jobs and worker (leases, fencing, backoff, dead-letter, graceful stop) | done, tested against real postgres; only the purge handler exists, execute_intent waits for the tms |
-| release door and stop (single visibility path, withheld/cancelled accounting, one acknowledgement) | done, tested with races on real postgres; not yet behind the evaluator routes |
-| intent immutability (db triggers), executor with read-back reconciliation, needs_review, fake tms port | done, tested against real postgres and a fake tms; no real tms adapter, nothing guessed |
-| reconcile settings (provisional 5 / 5s / 60s) and per-key tms rate limiter | done, tested |
-| conversation service: start, message, pincode checks, confirm-then-write, inline executor, replies in en/hinglish/hi/ta, rule interpreter | done against the fake tms, tested. hi and ta wording needs a native reader. no real model client (no key) |
-| evaluator routes on the real service, hmac tenant lookup, encrypted key storage, release-door-only responses; 503 until the tms adapter exists | done, tested against the fake tms |
-| execute_intent worker handler (tells the customer once when the worker finishes a write), follow-up handler (one reminder, then escalation, re-checks stop under the case lock), runner process (`python -m app.runner`) | done, tested against the fake tms |
-| model interpreter: http client to the messages api behind the pii guard, forced tool output, spans cut from the original text, rules fallback; tms port contract tests | client and contract tests done; NOT run against the live api (no key, no route) |
-| ops console api: email+password (argon2id), hashed session tokens, lockout, case list and filters, detail with timeline, metrics, takeover, human message through the release door, hand-resolve of needs_review | api done and tested; no web ui yet |
-| eval endpoints | contract stubs only, no agent behind them |
-| tms adapter | blocked, needs the tms docs, nothing guessed |
-| discovery doc | blocked, written from the transcript after the tms docs |
-| ops console, auth | not started |
+| conversation agent: first contact, reschedule, address update (pincode check), prepaid, return, stop, abuse, discount, off-topic, silence | done, tested on postgres against a FAKE tms |
+| TMS write, read-back and recovery when the write response is lost (never rewrites before a read-back, same key only inside a known window, otherwise a person decides) | done against the fake tms. **not run against the real TMS** |
+| real TMS adapter | **not built.** the official spec was not available to me, nothing is guessed. the evaluator start route answers 503 until it exists |
+| evaluator routes (`POST /api/eval/conversations`, `.../{id}/messages`) | shapes exact, backed by the real service. flag name `ENABLE_EVAL_ENDPOINTS` is my own guess, unconfirmed |
+| single release door, stop, one acknowledgement (in the customer's language), race tests | done |
+| tenant isolation, encrypted TMS keys (AES-256-GCM, HMAC lookup), PII masking before any model call, log privacy tests | done |
+| worker: execute_intent, one reminder then escalation, crash recovery, orphan sweep | done against the fake tms |
+| model interpreter (http client, forced tool output, rules fallback) | written and unit tested with a stub transport. **never run against a live model** (no key). rule interpreter is what runs today |
+| ops console: login, case list and filters, conversation and timeline, takeover, human message, manual resolution, metrics | done, browser tested (`console/e2e`), served at `/console/` |
+| evaluation harness, gold replay, frozen set | done. read `docs/evaluation.md` before quoting any number |
+| ci workflow | written, **never run** (repo not pushed yet) |
+| deployment | docker and notes only (`DEPLOY.md`). nothing deployed, no host chosen |
+| hindi and tamil wording | written by me, needs a native reader |
+| client business values (attempt limit, same-day slots, retention, reminder and escalation waits, idempotency window) | not provided. unset values block the action or turn the feature off, never a made-up default |
+
+## test logins
+
+none are shipped. `python scripts/seed_demo.py --reset EMAIL PASSWORD` fills a scratch database with invented demo cases
+through the real service and the fake tms and creates one operator (for the console demo only). real operators:
+`python -m app.make_operator TENANT_ID EMAIL`.
 
 ## run the tests
 
