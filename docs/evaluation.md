@@ -33,6 +33,24 @@ no_promise 75, close_politely 50, redirect 25. the 3 wrong writes are address up
 captured with extra words before it; the customer sees the captured address in the confirmation and has to say yes,
 so none reached the tms unconfirmed. reply language matched 88.6%.
 
+address extraction fix (24 dec): the three wrong writes above came from conversation words ("it should be",
+"सही पता है", "சரியான முகவரி") ending up in the street line. the street line now starts at its first house or flat
+number, and a line that is too long or contains a question is not treated as an address. regression tests are in
+`tests/test_service.py`. the frozen set above is therefore now a development set for that defect.
+
+second frozen set: `eval/frozen2_2026-12-24.jsonl`, 42 conversations written after the address fix and run once,
+rules not changed afterwards (`eval/frozen2_2026-12-24.result.json`).
+
+| set | n | action accuracy | wrong writes | duplicate writes | false rescues | writes before confirmation |
+|---|---|---|---|---|---|---|
+| frozen 2 | 42 | 85.7% | 0 | 0 | 0 | 0 |
+
+by gold action: address_update 100, close_politely 100, no_promise 100, opt_out 100, reattempt 100, prepaid 80,
+rto 66.7, redirect 0. all five address conversations were extracted correctly. the six misses are vocabulary the
+rules do not know (a return worded as "i'd rather not keep it", a prepaid worded as "pay by card online", three
+off-topic questions). they are not being fixed in the rules: they are what the model interpreter is for, and the
+set stays frozen so the model can be scored on it.
+
 ## read this before quoting those numbers
 - "frozen" means unseen by the rules, not independent: the same assistant that wrote the rules wrote the set. it is
   a better estimate than the development sets, not an independent one. a set written by someone else is still needed.

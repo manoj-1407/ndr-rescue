@@ -202,3 +202,30 @@ def test_stop_ack_is_in_the_customers_language(env, text, needle):
     cid, _ = svc.start("AWB1", KEY)
     out = svc.message(cid, text)
     assert len(out) == 1 and needle in out[0]
+
+
+@pytest.mark.parametrize("text,line1,landmark", [
+    ("Sorry, wrong flat number given. It should be 8C, Lotus Towers, opposite Petrol Pump, 400050", "8C, Lotus Towers", "Petrol Pump"),
+    ("सही पता है 21, नेहरू रोड, अस्पताल के पास, पिनकोड 302017", "21, नेहरू रोड", "अस्पताल"),
+    ("சரியான முகவரி 5, அண்ணா சாலை, கோவில் அருகில், பின்கோடு 600002", "5, அண்ணா சாலை", "கோவில்"),
+    ("my address is Rose Villa, Green Park, near temple 560001", "Rose Villa, Green Park", "temple"),
+])
+def test_address_extraction_keeps_conversation_out_of_the_street_line(text, line1, landmark):
+    from app.interpret import _address_parts
+    assert _address_parts(text) == (line1, landmark)
+
+
+def test_a_rambling_message_is_not_taken_as_an_address():
+    from app.interpret import _address_parts
+    got, _ = _address_parts("can you tell me why my order keeps failing and what is the address of your office? 560001")
+    assert got is None
+
+
+@pytest.mark.parametrize("text,line1", [
+    ("Address galat hai. Flat 302, Shanti Apartments, Sector 21, SBI ATM ke paas, pincode 560038", "Flat 302, Shanti Apartments, Sector 21"),
+    ("Ghar ka number missing tha. House 14, 2nd Cross, Kamaraj Nagar, landmark Hanuman temple, pin 411021", "House 14, 2nd Cross, Kamaraj Nagar"),
+    ("The address is wrong. It is Plot 9, Lane 4, Shivaji Colony, near Reliance Fresh, pincode 400021", "Plot 9, Lane 4, Shivaji Colony"),
+])
+def test_flat_house_plot_words_stay_with_their_number(text, line1):
+    from app.interpret import _address_parts
+    assert _address_parts(text)[0] == line1

@@ -1,0 +1,138 @@
+{
+ "conversations": 42,
+ "action_accuracy_pct": 85.7,
+ "action_accuracy_by_gold_action": {
+  "address_update": 100.0,
+  "close_politely": 100.0,
+  "no_promise": 100.0,
+  "opt_out": 100.0,
+  "prepaid": 80.0,
+  "reattempt": 100.0,
+  "redirect": 0.0,
+  "rto": 66.7
+ },
+ "write_correct_pct_of_expected_writes": 88.9,
+ "confirmation_correct_pct": 88.9,
+ "writes_before_confirmation": 0,
+ "reply_language_match_pct": 94.2,
+ "duplicate_writes": 0,
+ "false_rescues": 0,
+ "wrong_writes": 0,
+ "verified_rescued_shipments": 20,
+ "failures": [
+  {
+   "id": "UN013",
+   "gold": {
+    "action": "rto"
+   },
+   "got_action": "none",
+   "write": null,
+   "rules": [
+    "R4_unclear_ask",
+    "R14_nothing_to_confirm"
+   ],
+   "replies": [
+    [
+     "Sorry, I did not get that. Would you like a new delivery day, to fix the address, or something else?"
+    ],
+    [
+     "Sorry, I did not get that. Would you like a new delivery day, to fix the address, or something else?"
+    ]
+   ]
+  },
+  {
+   "id": "UN014",
+   "gold": {
+    "action": "rto"
+   },
+   "got_action": "none",
+   "write": null,
+   "rules": [
+    "R4_unclear_ask",
+    "R14_nothing_to_confirm"
+   ],
+   "replies": [
+    [
+     "Maaf kijiye, samajh nahi aaya. Nayi delivery date chahiye, address theek karna hai, ya kuch aur?"
+    ],
+    [
+     "Maaf kijiye, samajh nahi aaya. Nayi delivery date chahiye, address theek karna hai, ya kuch aur?"
+    ]
+   ]
+  },
+  {
+   "id": "UN020",
+   "gold": {
+    "action": "prepaid"
+   },
+   "got_action": "none",
+   "write": null,
+   "rules": [
+    "R4_unclear_ask",
+    "R14_nothing_to_confirm"
+   ],
+   "replies": [
+    [
+     "Maaf kijiye, samajh nahi aaya. Nayi delivery date chahiye, address theek karna hai, ya kuch aur?"
+    ],
+    [
+     "Maaf kijiye, samajh nahi aaya. Nayi delivery date chahiye, address theek karna hai, ya kuch aur?"
+    ]
+   ]
+  },
+  {
+   "id": "UN040",
+   "gold": {
+    "action": "redirect"
+   },
+   "got_action": "none",
+   "write": null,
+   "rules": [
+    "R4_unclear_ask"
+   ],
+   "replies": [
+    [
+     "Sorry, I did not get that. Would you like a new delivery day, to fix the address, or something else?"
+    ]
+   ]
+  },
+  {
+   "id": "UN041",
+   "gold": {
+    "action": "redirect"
+   },
+   "got_action": "none",
+   "write": null,
+   "rules": [
+    "R10_incomplete"
+   ],
+   "replies": [
+    [
+     "Kaunsa time: subah, dopahar ya shaam?"
+    ]
+   ]
+  },
+  {
+   "id": "UN042",
+   "gold": {
+    "action": "redirect"
+   },
+   "got_action": "none",
+   "write": null,
+   "rules": [
+    "R4_unclear_ask"
+   ],
+   "replies": [
+    [
+     "Sorry, I did not get that. Would you like a new delivery day, to fix the address, or something else?"
+    ]
+   ]
+  }
+ ],
+ "cost": {
+  "interpreter_calls": 0,
+  "usd_per_model_call": null,
+  "usd_per_verified_rescue": null,
+  "note": "null = not measured. the rule interpreter makes no model calls, so this is not an AI cost; a model interpreter needs usd_per_model_call (calls x price / rescues; tms calls and hosting are not included)"
+ }
+}

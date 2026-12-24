@@ -85,6 +85,22 @@ _POST_LANDMARK = re.compile(r"^(.+?)\s*(?:ke paas|ke pass|ke samne|के पा
 _INTRO = re.compile(r"^(?:(?:please\s+)?(?:deliver|send)(?:\s+it)?\s+to|(?:my\s+)?(?:correct\s+|new\s+|right\s+)?address\s+(?:is|hai)|(?:mera|meri)\s+(?:naya\s+)?address\s+(?:hai|ye hai)|मेरा पता है|मेरा पता|என் முகவரி|it is|it's|ye hai|yeh hai|is)\s*[:,]?\s+", re.I)
 
 
+_NUMBER_PREFIX = {"flat", "house", "plot", "door", "no", "h", "hno", "shop", "room", "unit", "block", "building",
+                  "फ्लैट", "मकान", "घर", "प्लॉट", "வீடு", "பிளாட்", "கதவு"}
+
+
+def _from_first_number(part: str) -> str:
+    """a street address starts at its house or flat number. words before the first token that contains a
+    digit are conversation ('it should be', 'सही पता है'), not address. no digit anywhere: leave it alone."""
+    words = part.split()
+    for i, w in enumerate(words):
+        if re.search(r"\d", w):
+            if i and words[i - 1].lower().strip(".#") in _NUMBER_PREFIX:
+                i -= 1                          # "Flat 302", "House 14", "Plot 9" keep their word
+            return " ".join(words[i:])
+    return part
+
+
 def _address_parts(text: str) -> tuple[str | None, str | None]:
     """pull a street address and a landmark out of a message. the pincode is handled separately by
     the policy (it reads digits from the text), so it is cut out here. the body is the last sentence
@@ -117,9 +133,11 @@ def _address_parts(text: str) -> tuple[str | None, str | None]:
             landmark = m.group(1).strip()
             continue
         line.append(part)
+    if line:
+        line[0] = _from_first_number(line[0])
     line1 = ", ".join(line) or None
-    if line1 and len(line1) < 4:
-        line1 = None
+    if line1 and (len(line1) < 4 or len(line1) > 90 or len(line1.split()) > 14 or "?" in line1):
+        line1 = None                            # not an address: ask again instead of confirming it
     return line1, landmark
 
 
