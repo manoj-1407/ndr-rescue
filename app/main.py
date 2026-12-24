@@ -32,6 +32,10 @@ def create_app() -> FastAPI:
         app.include_router(router)
     from .ops_api import router as ops_router
     app.include_router(ops_router)
+    dist = os.path.join(os.path.dirname(__file__), "..", "console", "dist")
+    if os.path.isdir(dist):
+        from fastapi.staticfiles import StaticFiles
+        app.mount("/console", StaticFiles(directory=dist, html=True), name="console")
     return app
 
 
