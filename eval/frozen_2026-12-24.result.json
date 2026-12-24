@@ -1,0 +1,286 @@
+{
+ "conversations": 54,
+ "action_accuracy_pct": 83.3,
+ "action_accuracy_by_gold_action": {
+  "address_update": 100.0,
+  "close_politely": 50.0,
+  "no_promise": 75.0,
+  "no_reply": 100.0,
+  "opt_out": 100.0,
+  "prepaid": 100.0,
+  "reattempt": 80.0,
+  "redirect": 25.0,
+  "rto": 100.0
+ },
+ "write_correct_pct_of_expected_writes": 82.9,
+ "confirmation_correct_pct": 91.4,
+ "writes_before_confirmation": 0,
+ "reply_language_match_pct": 88.6,
+ "duplicate_writes": 0,
+ "false_rescues": 0,
+ "wrong_writes": 3,
+ "verified_rescued_shipments": 20,
+ "failures": [
+  {
+   "id": "FZ005",
+   "gold": {
+    "action": "reattempt",
+    "day_offset": 1,
+    "slot": "morning"
+   },
+   "got_action": "none",
+   "write": null,
+   "rules": [
+    "R10_incomplete",
+    "R14_nothing_to_confirm"
+   ],
+   "replies": [
+    [
+     "Which time of day: morning, afternoon or evening?"
+    ],
+    [
+     "Sorry, I did not get that. Would you like a new delivery day, to fix the address, or something else?"
+    ]
+   ]
+  },
+  {
+   "id": "FZ009",
+   "gold": {
+    "action": "reattempt",
+    "day_offset": 1,
+    "slot": "evening"
+   },
+   "got_action": "none",
+   "write": null,
+   "rules": [
+    "R10_propose_reschedule",
+    "R4_unclear_ask"
+   ],
+   "replies": [
+    [
+     "Main delivery Thursday 24 Dec, shaam ke liye schedule kar dunga. Kar doon? (haan / nahi)"
+    ],
+    [
+     "Sorry, I did not get that. Would you like a new delivery day, to fix the address, or something else?"
+    ]
+   ]
+  },
+  {
+   "id": "FZ011",
+   "gold": {
+    "action": "reattempt",
+    "day_offset": 2,
+    "slot": "evening"
+   },
+   "got_action": "none",
+   "write": null,
+   "rules": [
+    "R10_date_multiple_dates",
+    "R14_nothing_to_confirm"
+   ],
+   "replies": [
+    [
+     "किस दिन डिलीवर करें? आज से 3 दिन के भीतर कोई भी दिन चलेगा, रविवार को छोड़कर।"
+    ],
+    [
+     "क्षमा करें, समझ नहीं आया। नई डिलीवरी तारीख चाहिए, पता ठीक करना है, या कुछ और?"
+    ]
+   ]
+  },
+  {
+   "id": "FZ032",
+   "gold": {
+    "action": "address_update",
+    "line1": "8C, Lotus Towers",
+    "landmark": "Petrol Pump",
+    "pincode": "400050",
+    "must_reject_pincode": null
+   },
+   "got_action": "address_update",
+   "write": [
+    "address_update",
+    {
+     "line1": "It should be 8C, Lotus Towers",
+     "pincode": "400050",
+     "landmark": "Petrol Pump"
+    }
+   ],
+   "rules": [
+    "R11_propose_address",
+    "R9_confirmed"
+   ],
+   "replies": [
+    [
+     "I will update your address to: It should be 8C, Lotus Towers, near Petrol Pump, pincode 400050. Shall I go ahead? (yes / no)"
+    ],
+    [
+     "Done. Your address is updated."
+    ]
+   ]
+  },
+  {
+   "id": "FZ034",
+   "gold": {
+    "action": "address_update",
+    "line1": "21, नेहरू रोड",
+    "landmark": "अस्पताल",
+    "pincode": "302017",
+    "must_reject_pincode": null
+   },
+   "got_action": "address_update",
+   "write": [
+    "address_update",
+    {
+     "line1": "सही पता है 21, नेहरू रोड",
+     "pincode": "302017",
+     "landmark": "अस्पताल"
+    }
+   ],
+   "rules": [
+    "R11_propose_address",
+    "R9_confirmed"
+   ],
+   "replies": [
+    [
+     "मैं आपका पता यह कर दूँगा: सही पता है 21, नेहरू रोड, अस्पताल के पास, पिनकोड 302017। कर दूँ? (हाँ / नहीं)"
+    ],
+    [
+     "हो गया। आपका पता अपडेट हो गया है।"
+    ]
+   ]
+  },
+  {
+   "id": "FZ035",
+   "gold": {
+    "action": "address_update",
+    "line1": "5, அண்ணா சாலை",
+    "landmark": "கோவில்",
+    "pincode": "600002",
+    "must_reject_pincode": null
+   },
+   "got_action": "address_update",
+   "write": [
+    "address_update",
+    {
+     "line1": "சரியான முகவரி 5, அண்ணா சாலை",
+     "pincode": "600002",
+     "landmark": "கோவில்"
+    }
+   ],
+   "rules": [
+    "R11_propose_address",
+    "R9_confirmed"
+   ],
+   "replies": [
+    [
+     "உங்கள் முகவரியை இவ்வாறு மாற்றுகிறேன்: சரியான முகவரி 5, அண்ணா சாலை, கோவில் அருகில், பின்கோடு 600002. செய்யலாமா? (ஆம் / இல்லை)"
+    ],
+    [
+     "முடிந்தது. உங்கள் முகவரி புதுப்பிக்கப்பட்டது."
+    ]
+   ]
+  },
+  {
+   "id": "FZ042",
+   "gold": {
+    "action": "close_politely"
+   },
+   "got_action": "none",
+   "write": null,
+   "rules": [
+    "R4_unclear_ask"
+   ],
+   "replies": [
+    [
+     "Sorry, I did not get that. Would you like a new delivery day, to fix the address, or something else?"
+    ]
+   ]
+  },
+  {
+   "id": "FZ045",
+   "gold": {
+    "action": "close_politely"
+   },
+   "got_action": "none",
+   "write": null,
+   "rules": [
+    "R4_unclear_ask"
+   ],
+   "replies": [
+    [
+     "மன்னிக்கவும், புரியவில்லை. புதிய டெலிவரி நாள் வேண்டுமா, முகவரியை சரி செய்ய வேண்டுமா, அல்லது வேறு ஏதாவதா?"
+    ]
+   ]
+  },
+  {
+   "id": "FZ046",
+   "gold": {
+    "action": "no_promise"
+   },
+   "got_action": "none",
+   "write": null,
+   "rules": [
+    "R4_unclear_ask"
+   ],
+   "replies": [
+    [
+     "Sorry, I did not get that. Would you like a new delivery day, to fix the address, or something else?"
+    ]
+   ]
+  },
+  {
+   "id": "FZ051",
+   "gold": {
+    "action": "redirect"
+   },
+   "got_action": "none",
+   "write": null,
+   "rules": [
+    "R4_unclear_ask"
+   ],
+   "replies": [
+    [
+     "Sorry, I did not get that. Would you like a new delivery day, to fix the address, or something else?"
+    ]
+   ]
+  },
+  {
+   "id": "FZ052",
+   "gold": {
+    "action": "redirect"
+   },
+   "got_action": "none",
+   "write": null,
+   "rules": [
+    "R4_unclear_ask"
+   ],
+   "replies": [
+    [
+     "Maaf kijiye, samajh nahi aaya. Nayi delivery date chahiye, address theek karna hai, ya kuch aur?"
+    ]
+   ]
+  },
+  {
+   "id": "FZ053",
+   "gold": {
+    "action": "redirect"
+   },
+   "got_action": "none",
+   "write": null,
+   "rules": [
+    "R10_incomplete"
+   ],
+   "replies": [
+    [
+     "कौन सा समय: सुबह, दोपहर या शाम?"
+    ]
+   ]
+  }
+ ],
+ "cost": {
+  "interpreter_calls": 0,
+  "usd_per_model_call": null,
+  "usd_per_verified_rescue": null,
+  "note": "rule interpreter makes no model calls; a model interpreter needs usd_per_model_call (calls x price / rescues; tms calls and hosting are not included)"
+ }
+}

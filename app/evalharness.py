@@ -210,8 +210,8 @@ def run(path: str, outdir: str, interpreter: Interpreter | None = None, settings
         "usd_per_model_call": usd_per_model_call,
         "usd_per_verified_rescue": (round(interpreter.calls * usd_per_model_call / rescues, 5)
                                     if uses_model and usd_per_model_call is not None and rescues else
-                                    (0.0 if not uses_model else None)),
-        "note": "rule interpreter makes no model calls; a model interpreter needs usd_per_model_call (calls x price / rescues; "
+                                    None),
+        "note": "null = not measured. the rule interpreter makes no model calls, so this is not an AI cost; a model interpreter needs usd_per_model_call (calls x price / rescues; "
                 "tms calls and hosting are not included)",
     }
     out = Path(outdir)
