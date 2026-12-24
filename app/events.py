@@ -68,6 +68,7 @@ class IntentSettled(_M):
     request_hash: Sha256 | None = None
     tms_ref: Code | None = None
     error_code: Code | None = None
+    operator_id: int | None = Field(default=None, ge=1)    # who decided, for outcomes settled by hand
 
 
 class IntentReadback(_M):

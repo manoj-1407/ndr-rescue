@@ -30,6 +30,8 @@ def create_app() -> FastAPI:
     if eval_enabled():
         from .eval_api import router
         app.include_router(router)
+    from .ops_api import router as ops_router
+    app.include_router(ops_router)
     return app
 
 

@@ -22,6 +22,7 @@ Dellivery NDR rescue, India AI Open round 2. Work in progress.
 | evaluator routes on the real service, hmac tenant lookup, encrypted key storage, release-door-only responses; 503 until the tms adapter exists | done, tested against the fake tms |
 | execute_intent worker handler (tells the customer once when the worker finishes a write), follow-up handler (one reminder, then escalation, re-checks stop under the case lock), runner process (`python -m app.runner`) | done, tested against the fake tms |
 | model interpreter: http client to the messages api behind the pii guard, forced tool output, spans cut from the original text, rules fallback; tms port contract tests | client and contract tests done; NOT run against the live api (no key, no route) |
+| ops console api: email+password (argon2id), hashed session tokens, lockout, case list and filters, detail with timeline, metrics, takeover, human message through the release door, hand-resolve of needs_review | api done and tested; no web ui yet |
 | eval endpoints | contract stubs only, no agent behind them |
 | tms adapter | blocked, needs the tms docs, nothing guessed |
 | discovery doc | blocked, written from the transcript after the tms docs |
@@ -65,3 +66,4 @@ what the owner decided. the owner must read and be able to explain every file be
 | 2026-12-23 | app/handlers.py, app/runner.py, tests/test_handlers.py | worker handlers, followup scheduling, runner | chose to let the request path report an outcome when it can, and the worker only when it finished the write |
 | 2026-12-23 | app/evalharness.py, eval/paraphrases.jsonl, docs/evaluation.md, interpreter and opt-out fixes | gold replay harness, 53 paraphrases, interpreter fixes from failure lists | fixed the phone-off false stop (real bug the gold set exposed); reported first-run and post-fix numbers separately |
 | 2026-12-23 | app/llm_anthropic.py, FallbackInterpreter, tests/test_model_interpreter.py, tests/test_tms_contract.py | model client over httpx, fallback, port contract suite | no sdk dependency; model id and key only from env, never a default |
+| 2026-12-23 | migrations/0009, app/ops_auth.py, app/ops_api.py, tests/test_ops_api.py | operator accounts, sessions, console api | operator actions reuse state machine, release door and settle_intent instead of new paths |

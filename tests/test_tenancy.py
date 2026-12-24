@@ -50,6 +50,7 @@ FOREIGN_CALLS = {
     "record_readback": (lambda c, b, case, intent: repo.record_readback(c, b, intent, "absent"), repo.IntentNotFound),
     "mark_needs_review": (lambda c, b, case, intent: repo.mark_needs_review(c, b, intent, "x"), repo.IntentNotFound),
     "set_language": (lambda c, b, case, intent: repo.set_language(c, b, case, "en"), repo.CaseNotFound),
+    "case_intents": (lambda c, b, case, intent: repo.case_intents(c, b, case), repo.CaseNotFound),
     "bump_counter": (lambda c, b, case, intent: repo.bump_counter(c, b, case, "clarify_count"), repo.CaseNotFound),
     "case_info": (lambda c, b, case, intent: repo.case_info(c, b, case), repo.CaseNotFound),
     "known_contact": (lambda c, b, case, intent: repo.known_contact(c, b, case), repo.CaseNotFound),
@@ -82,7 +83,8 @@ def test_every_repo_function_is_covered_by_this_matrix():
               "open_conversation", "add_message", "operator_messages", "purge_personal_data", "purge_expired",
               # credentials: matrix in test_crypto.py; the two sweeps are cross-tenant by design
               "store_credential", "load_credential", "clear_idle_credentials", "rotate_credentials",
-              "resolve_conversation"}   # the one lookup by id alone, see its docstring and test_service
+              "resolve_conversation",
+              "list_cases", "state_counts"}   # listings: no id to forge, see test_listings_show_only_own_tenant; the one lookup by id alone, see its docstring and test_service
     public = {n for n, f in inspect.getmembers(repo, inspect.isfunction)
               if not n.startswith("_") and f.__module__ == repo.__name__}
     assert public - exempt == set(FOREIGN_CALLS), public - exempt ^ set(FOREIGN_CALLS)
@@ -163,3 +165,10 @@ def test_migration_0002_upgrades_existing_rows(conn):
     assert db.migrate(conn)[0] == "0002_tenancy.sql"
     row = conn.execute("SELECT tenant_id, name FROM case_contact WHERE case_id = %s", (cid,)).fetchone()
     assert row == {"tenant_id": t, "name": "old row"}
+
+
+def test_listings_show_only_their_own_tenant(conn, world):
+    a, b, case_a, _ = world
+    assert [r["id"] for r in repo.list_cases(conn, a)] == [case_a]
+    assert repo.list_cases(conn, b) == [] and repo.state_counts(conn, b) == {}
+    assert repo.state_counts(conn, a) == {"write_pending": 1}

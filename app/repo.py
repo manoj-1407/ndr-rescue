@@ -558,3 +558,35 @@ def known_contact(conn, tenant_id: int, case_id) -> dict:
     case_info(conn, tenant_id, case_id)          # a foreign case is not found, not "no contact"
     return conn.execute("SELECT name, phone, line1, city, pincode FROM case_contact WHERE case_id = %s AND tenant_id = %s",
                         (case_id, tenant_id)).fetchone() or {}
+
+
+# ---- operator console reads ------------------------------------------------------------------
+
+def list_cases(conn, tenant_id: int, state: str | None = None, awb: str | None = None,
+               needs_review: bool = False, limit: int = 50, offset: int = 0) -> list[dict]:
+    limit = max(1, min(limit, 200))
+    return conn.execute(
+        """SELECT c.id, c.awb, c.state, c.reason_code, c.payment_mode, c.brand, c.language, c.opted_out,
+                  c.attempt_no, c.updated_at,
+                  (SELECT i.status FROM intents i WHERE i.case_id = c.id AND i.tenant_id = c.tenant_id
+                     ORDER BY i.created_at DESC LIMIT 1) AS last_intent_status
+           FROM cases c
+           WHERE c.tenant_id = %(t)s
+             AND (%(state)s::text IS NULL OR c.state = %(state)s)
+             AND (%(awb)s::text IS NULL OR c.awb ILIKE %(awb)s || '%%')
+             AND (NOT %(review)s OR c.state = 'escalated' OR EXISTS (
+                    SELECT 1 FROM intents i WHERE i.case_id = c.id AND i.tenant_id = c.tenant_id AND i.status = 'needs_review'))
+           ORDER BY c.updated_at DESC LIMIT %(limit)s OFFSET %(offset)s""",
+        {"t": tenant_id, "state": state, "awb": awb, "review": needs_review, "limit": limit, "offset": offset}).fetchall()
+
+
+def case_intents(conn, tenant_id: int, case_id) -> list[dict]:
+    case_info(conn, tenant_id, case_id)
+    return conn.execute(
+        "SELECT id, kind, status, attempts, confirmed_via, review_reason, created_at, closed_at FROM intents"
+        " WHERE case_id = %s AND tenant_id = %s ORDER BY created_at", (case_id, tenant_id)).fetchall()
+
+
+def state_counts(conn, tenant_id: int) -> dict:
+    rows = conn.execute("SELECT state, count(*) AS n FROM cases WHERE tenant_id = %s GROUP BY state", (tenant_id,)).fetchall()
+    return {r["state"]: r["n"] for r in rows}
