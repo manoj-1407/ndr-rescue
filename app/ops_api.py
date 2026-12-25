@@ -113,7 +113,11 @@ def case_detail(case_id: str, op=Depends(operator), conn=Depends(get_conn)):
 @router.get("/metrics")
 def metrics_view(op=Depends(operator), conn=Depends(get_conn)):
     t = op["tenant_id"]
-    return {"intents": metrics.intent_outcomes(conn, t), "cases_by_state": repo.state_counts(conn, t)}
+    return {
+        "intents": metrics.intent_outcomes(conn, t),
+        "cases_by_state": repo.state_counts(conn, t),
+        "summary": metrics.case_summary(conn, t),
+    }
 
 
 @router.post("/cases/{case_id}/takeover")

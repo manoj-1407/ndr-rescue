@@ -1,4 +1,3 @@
-// every call carries the session cookie; a 401 anywhere sends the user back to the login form.
 export class ApiError extends Error {
   constructor(status, message) {
     super(message);
@@ -6,19 +5,53 @@ export class ApiError extends Error {
   }
 }
 
-export async function api(path, options = {}) {
+export async function api(path, { method = "GET", body } = {}) {
   const res = await fetch(`/api/ops${path}`, {
+    method,
     credentials: "same-origin",
-    headers: options.body ? { "Content-Type": "application/json" } : undefined,
-    ...options,
-    body: options.body ? JSON.stringify(options.body) : undefined,
+    headers: body !== undefined ? { "Content-Type": "application/json" } : {},
+    body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   let data = null;
   try {
     data = await res.json();
   } catch {
-    /* empty body */
+    data = null;
   }
-  if (!res.ok) throw new ApiError(res.status, (data && data.detail) || `request failed (${res.status})`);
+  if (!res.ok) {
+    throw new ApiError(res.status, (data && data.detail) || res.statusText || "Request failed");
+  }
   return data;
+}
+
+export async function fetchPublicStatus() {
+  const res = await fetch("/api/status");
+  if (!res.ok) throw new Error("status unavailable");
+  return res.json();
+}
+
+export async function evalStart(awb, tmsApiKey) {
+  const t0 = performance.now();
+  const res = await fetch("/api/eval/conversations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ awb, tms_api_key: tmsApiKey }),
+  });
+  const ms = Math.round(performance.now() - t0);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, data.detail || res.statusText);
+  return { data, ms };
+}
+
+export async function evalMessage(conversationId, text) {
+  const t0 = performance.now();
+  const res = await fetch(`/api/eval/conversations/${encodeURIComponent(conversationId)}/messages`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+  const ms = Math.round(performance.now() - t0);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, data.detail || res.statusText);
+  return { data, ms };
 }

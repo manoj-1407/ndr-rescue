@@ -14,3 +14,28 @@ def intent_outcomes(conn, tenant_id: int) -> dict:
              count(*) FILTER (WHERE status = 'needs_review')                                               AS needs_review,
              count(*) FILTER (WHERE status = 'failed')                                                     AS failed
            FROM intents WHERE tenant_id = %s""", (tenant_id,)).fetchone())
+
+
+def case_summary(conn, tenant_id: int) -> dict:
+    """high-level M5 ops metrics: contacted, resolved, rescued %, median time to resolve, opt-outs."""
+    row = conn.execute(
+        """SELECT
+             count(*) AS total_cases,
+             count(*) FILTER (WHERE state <> 'detected') AS contacted,
+             count(*) FILTER (WHERE state = 'resolved') AS resolved,
+             count(*) FILTER (WHERE opted_out) AS opted_out,
+             percentile_cont(0.5) WITHIN GROUP (
+               ORDER BY EXTRACT(EPOCH FROM (updated_at - created_at))
+             ) FILTER (WHERE state IN ('resolved', 'rto_confirmed')) AS median_resolve_seconds
+           FROM cases WHERE tenant_id = %s""", (tenant_id,)).fetchone()
+    intents = intent_outcomes(conn, tenant_id)
+    total = int(row["total_cases"] or 0)
+    rescued = int(intents["rescued"] or 0)
+    return {
+        "total_cases": total,
+        "contacted": int(row["contacted"] or 0),
+        "resolved": int(row["resolved"] or 0),
+        "opted_out": int(row["opted_out"] or 0),
+        "rescued_pct": round(100.0 * rescued / total, 1) if total else 0.0,
+        "median_resolve_seconds": round(float(row["median_resolve_seconds"]), 1) if row["median_resolve_seconds"] is not None else None,
+    }

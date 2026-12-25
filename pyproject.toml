@@ -2,7 +2,7 @@
 name = "ndr-rescue"
 version = "0.0.1"
 requires-python = ">=3.11"
-dependencies = ["argon2-cffi>=23", "cryptography>=42", "fastapi", "httpx", "pydantic>=2", "psycopg[binary]>=3.1", "tzdata", "uvicorn"]
+dependencies = ["argon2-cffi>=23", "cryptography>=42", "fastapi", "httpx", "pydantic>=2", "psycopg[binary,pool]>=3.1", "tzdata", "uvicorn"]
 
 [project.optional-dependencies]
 dev = ["pytest"]

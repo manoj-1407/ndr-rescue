@@ -43,7 +43,15 @@ class HttpTms:
         self._base = base_url.rstrip("/")
         self._timeout = timeout
         self._sleep = sleep
-        self._client = httpx.Client(base_url=self._base, timeout=timeout, transport=transport)
+        self._client = httpx.Client(
+            base_url=self._base,
+            timeout=timeout,
+            transport=transport,
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+        )
+
+    def close(self) -> None:
+        self._client.close()
 
     def _headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
         h = {"Authorization": f"Bearer {self._key.reveal()}", "Accept": "application/json"}

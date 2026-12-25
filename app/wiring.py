@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from typing import Callable, Mapping
 
 from . import config, crypto, db, repo
@@ -27,11 +28,29 @@ def interpreter_from_env(env: Mapping[str, str]):
 
 
 def http_port_factory(keyring: crypto.Keyring, base_url: str = DEFAULT_BASE_URL) -> Callable[[int], TmsPort]:
+    """Caches one HttpTms (and httpx connection pool) per tenant_id to avoid leaking sockets."""
+    cache: dict[int, tuple[crypto.Secret, HttpTms]] = {}
+    lock = threading.Lock()
+
     def port_for(tenant_id: int) -> TmsPort:
+        with lock:
+            existing = cache.get(tenant_id)
         with db.connect(autocommit=False) as conn:
             key = repo.load_credential(conn, tenant_id, keyring)
             conn.commit()
-        return HttpTms(key, base_url=base_url)
+        if existing is not None and existing[0] == key:
+            return existing[1]
+        client = HttpTms(key, base_url=base_url)
+        with lock:
+            old = cache.get(tenant_id)
+            cache[tenant_id] = (key, client)
+        if old is not None and old[1] is not client:
+            try:
+                old[1].close()
+            except Exception:  # noqa: BLE001
+                pass
+        return client
+
     return port_for
 
 
