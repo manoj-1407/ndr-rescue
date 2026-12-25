@@ -2,6 +2,7 @@ import logging
 import os
 
 from fastapi import FastAPI
+from fastapi.responses import RedirectResponse
 
 from . import config, crypto
 from .pii import install_log_redaction
@@ -33,9 +34,17 @@ def create_app() -> FastAPI:
     from .ops_api import router as ops_router
     app.include_router(ops_router)
     dist = os.path.join(os.path.dirname(__file__), "..", "console", "dist")
-    if os.path.isdir(dist):
+    has_console = os.path.isdir(dist)
+    if has_console:
         from fastapi.staticfiles import StaticFiles
         app.mount("/console", StaticFiles(directory=dist, html=True), name="console")
+
+    @app.get("/", include_in_schema=False)
+    def root():
+        if has_console:
+            return RedirectResponse(url="/console/")
+        return {"service": "ndr-rescue", "health": "/healthz"}
+
     return app
 
 

@@ -11,7 +11,7 @@ import threading
 import time
 from typing import Callable
 
-from .tms_port import IntentRequest, ReadResult, TmsPort, Verdict, WriteOutcome, WriteResult
+from .tms_port import IntentRequest, NdrCase, ReadResult, TmsPort, TmsUnavailable, Verdict, WriteOutcome, WriteResult
 
 
 class Bucket:
@@ -73,5 +73,15 @@ class _Limited:
             return ReadResult(Verdict.INCONCLUSIVE, "rate_limited_local")
         return self._port.read_back(request)
 
-    def __getattr__(self, name):      # the other port calls (case lookup, pincode) are limited by the caller
+    def get_ndr_case(self, awb: str) -> NdrCase | None:
+        if not self._bucket.acquire(self._max_wait):
+            raise TmsUnavailable("rate_limited_local")
+        return self._port.get_ndr_case(awb)
+
+    def check_pincode(self, pincode: str) -> bool | None:
+        if not self._bucket.acquire(self._max_wait):
+            return None
+        return self._port.check_pincode(pincode)
+
+    def __getattr__(self, name):
         return getattr(self._port, name)

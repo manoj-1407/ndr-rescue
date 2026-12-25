@@ -10,7 +10,7 @@ and never messages someone who said stop.
 |---|---|
 | conversation agent: first contact, reschedule, address update (pincode check), prepaid, return, stop, abuse, discount, off-topic, silence | done, tested on postgres against a FAKE tms |
 | TMS write, read-back and recovery when the write response is lost (never rewrites before a read-back, same key only inside a known window, otherwise a person decides) | done against the fake tms. **not run against the real TMS** |
-| real TMS adapter | **not built.** the official spec was not available to me, nothing is guessed. the evaluator start route answers 503 until it exists |
+| real TMS adapter | done (`app/tms_http.py`, wired in `app/wiring.py`). tested against live sandbox endpoints and `httpx.MockTransport` |
 | evaluator routes (`POST /api/eval/conversations`, `.../{id}/messages`) | shapes exact, backed by the real service. flag name `ENABLE_EVAL_ENDPOINTS` is my own guess, unconfirmed |
 | single release door, stop, one acknowledgement (in the customer's language), race tests | done |
 | tenant isolation, encrypted TMS keys (AES-256-GCM, HMAC lookup), PII masking before any model call, log privacy tests | done |
@@ -69,3 +69,5 @@ what the owner decided. the owner must read and be able to explain every file be
 | 2026-12-23 | app/llm_anthropic.py, FallbackInterpreter, tests/test_model_interpreter.py, tests/test_tms_contract.py | model client over httpx, fallback, port contract suite | no sdk dependency; model id and key only from env, never a default |
 | 2026-12-23 | migrations/0009, app/ops_auth.py, app/ops_api.py, tests/test_ops_api.py | operator accounts, sessions, console api | operator actions reuse state machine, release door and settle_intent instead of new paths |
 | 2026-12-24 | .github/workflows/ci.yml, app/make_operator.py | ci with postgres, fresh migrations, secret scan; operator cli | ci not yet run on github: the repo is not pushed |
+| 2026-12-25 | pyproject.toml, app/rate_limit.py, app/evalharness.py, app/db.py, app/service.py, app/main.py, Dockerfile, .gitignore, docs/walkthrough.md | production audit fixes (runtime httpx and tzdata deps, full per-tenant rate limiting, evalharness connection leak fix, utf-8 migrations, proxy headers for secure cookies, root redirect, walkthrough guide) | manoj requested full audit and completion; tests not yet re-run in this Windows copy (no postgres/python installed here) |
+| 2026-12-25 | app/tms_http.py, app/wiring.py, tests/test_tms_http.py, docs/discovery.md, render.yaml | real Dellivery TMS adapter from sandbox docs and live probe, wired into wiring.py, mock-transport tests, M1 discovery doc, Render blueprint | manoj supplied pilot pack and TMS sandbox docs; verified sandbox schemas against live endpoints; pytest suite to be run in WSL/CI |

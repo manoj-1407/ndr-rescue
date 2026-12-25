@@ -15,4 +15,4 @@ COPY --from=console /c/dist ./console/dist
 ENV PYTHONUNBUFFERED=1
 EXPOSE 8000
 # web: uvicorn app.main:app ; worker: python -m app.runner  (same image, two processes)
-CMD ["sh", "-c", "python -c 'from app import db; c=db.connect(); db.migrate(c)' && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["sh", "-c", "python -c 'from app import db; c=db.connect(); db.migrate(c); c.close()' && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'"]

@@ -110,14 +110,16 @@ class Service:
                 outbound.stop(conn, tenant, case_id, ack_text=replies.render("opt_out_ack", lang), ack_language=lang)
                 shown = outbound.release(conn, tenant, conversation_id)
                 conn.commit()
+                self._sync_tms_opt_out(tenant, case["awb"])
                 return [m["text"] for m in shown]
             conn.commit()
             if was_opted_out:
                 shown = outbound.release(conn, tenant, conversation_id)
                 conn.commit()
+                self._sync_tms_opt_out(tenant, case["awb"])
                 return [m["text"] for m in shown]
 
-            interp = self._interpret(conn, tenant, case_id, text)
+            interp = self._interpret(conn, tenant, case_id, conversation_id, text)
             snap = self._with_pincodes(conn, tenant, case_id, interp, text)
             conn.commit()
             return self._decide_and_reply(conn, tenant, case_id, conversation_id, interp, text, snap, inbound["id"])
@@ -136,10 +138,9 @@ class Service:
         return [("customer" if r["direction"] == "inbound" else "agent", r["text"])
                 for r in rows[-limit - 1:-1] if r["text"]]
 
-    def _interpret(self, conn, tenant, case_id, text):
+    def _interpret(self, conn, tenant, case_id, conv_id, text):
         ctx = self._context(conn, tenant, case_id)
-        conv = conn.execute("SELECT id FROM conversations WHERE case_id = %s AND tenant_id = %s", (case_id, tenant)).fetchone()["id"]
-        hist = self._history(conn, tenant, conv)
+        hist = self._history(conn, tenant, conv_id)
         try:
             interp = self.d.interpreter.interpret(ctx, hist, text)
             if interp is not None:
@@ -213,6 +214,7 @@ class Service:
             outbound.stop(conn, tenant, case_id, ack_text=replies.render("opt_out_ack", lang), ack_language=lang)
             shown = outbound.release(conn, tenant, conv)
             conn.commit()
+            self._sync_tms_opt_out(tenant, case["awb"])
             return [m["text"] for m in shown]
 
         if dec.action is Action.PROPOSE or dec.proposal is not None and dec.action is not Action.CREATE_INTENT:
@@ -274,6 +276,15 @@ class Service:
         out = outbound.release(conn, tenant, conv)
         conn.commit()
         return [m["text"] for m in out]
+
+    def _sync_tms_opt_out(self, tenant: int, awb: str) -> None:
+        try:
+            port = self.d.port_for(tenant)
+            fn = getattr(port, "notify_opt_out", None)
+            if callable(fn):
+                fn(awb)
+        except Exception:  # noqa: BLE001 - best-effort sync; local STOP already committed
+            log.warning("tms opt-out sync failed awb=%s", awb)
 
     def _say(self, conn, tenant, case_id, conv, key: str, text: str, lang: str, reminder: bool = False) -> None:
         repo.record_outbound(conn, tenant, case_id, key, reminder=reminder)

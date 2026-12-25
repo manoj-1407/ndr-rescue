@@ -26,7 +26,7 @@ def migrate(conn: psycopg.Connection) -> list[str]:
     for f in sorted(MIGRATIONS.glob("*.sql")):
         if f.name in done:
             continue
-        conn.execute(f.read_text())
+        conn.execute(f.read_text(encoding="utf-8"))
         conn.execute("INSERT INTO schema_migrations (name) VALUES (%s)", (f.name,))
         conn.commit()
         applied.append(f.name)

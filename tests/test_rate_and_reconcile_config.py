@@ -7,7 +7,7 @@ from app.config import load_reconcile
 from app.jobs import RetryPolicy
 from app.rate_limit import Bucket, RateLimited
 from app.tms_fake import FakeTms
-from app.tms_port import IntentRequest, Verdict, WriteOutcome
+from app.tms_port import IntentRequest, NdrCase, TmsUnavailable, Verdict, WriteOutcome
 import uuid
 
 
@@ -99,3 +99,17 @@ def test_a_throttled_read_is_inconclusive_not_absent():
     p = RateLimited(lambda t: FakeTms(), 1, max_wait=0, clock=c.now, sleep=c.sleep)(1)
     p.read_back(req())
     assert p.read_back(req()).verdict is Verdict.INCONCLUSIVE
+
+
+def test_get_ndr_case_and_check_pincode_share_the_bucket():
+    c = Clock()
+    fake = FakeTms()
+    fake.add_case(NdrCase(awb="A1", attempt_no=1, reason_code="ADDRESS_ISSUE", payment_mode="COD"))
+    fake.serviceable = {"560001"}
+    p = RateLimited(lambda t: fake, 2, max_wait=0, clock=c.now, sleep=c.sleep)(1)
+    assert p.get_ndr_case("A1").awb == "A1"
+    assert p.check_pincode("560001") is True
+    with pytest.raises(TmsUnavailable):
+        p.get_ndr_case("A1")
+    assert p.check_pincode("560001") is None
+    assert fake.pincode_calls == ["560001"]

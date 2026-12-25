@@ -71,8 +71,8 @@ def run_one(conn, row: dict, interpreter: Interpreter, settings: Settings) -> di
         if i == len(turns) - 1:
             out["writes_before_last"] = len(fake.write_calls)
         out["replies"].append(svc.message(cid, text))
-    tenant, case_id = repo.resolve_conversation(db.connect(), cid)
     with db.connect() as c:
+        tenant, case_id = repo.resolve_conversation(c, cid)
         info = repo.case_info(c, tenant, case_id)
         rules = [e["data"].get("rule") for e in repo.timeline(c, tenant, case_id) if e["kind"] == "decision"]
     out.update(state=info["state"], opted_out=info["opted_out"], rules=rules, writes=list(fake.requests.values()),

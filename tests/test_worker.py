@@ -104,12 +104,12 @@ def test_permanent_error_and_missing_handler_go_dead_immediately(conn, t):
 
 def test_crash_after_claim_is_picked_up_after_the_lease(conn, t):
     j = enq(conn, t)
-    dead_worker = jobs.claim(conn, "crashed", timedelta(milliseconds=50))   # claimed, committed, never finished
+    dead_worker = jobs.claim(conn, "crashed", timedelta(milliseconds=500))  # claimed, committed, never finished
     conn.commit()
     ran = []
     w = worker({"purge_pii": lambda c, job: ran.append(job.attempts)})
     assert w.run_once() is False                                            # lease still live
-    time.sleep(0.12)
+    time.sleep(0.6)
     assert w.run_once() is True
     assert ran == [2] and status(conn, t, j)["status"] == "succeeded"
 

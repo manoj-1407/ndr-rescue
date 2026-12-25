@@ -302,9 +302,11 @@ def run_pair(t, cid, first, second):
     holder = db.connect()
     holder.execute("SELECT 1 FROM cases WHERE id = %s AND tenant_id = %s FOR UPDATE", (cid, t))
     out, errs = {}, []
+    ready = {"first": threading.Event(), "second": threading.Event()}
 
     def go(name, fn):
         c = db.connect()
+        ready[name].set()
         try:
             out[name] = fn(c)
             c.commit()
@@ -315,8 +317,10 @@ def run_pair(t, cid, first, second):
             c.close()
 
     a = threading.Thread(target=go, args=("first", first)); a.start()
+    ready["first"].wait(5)
     time.sleep(0.04)
     b = threading.Thread(target=go, args=("second", second)); b.start()
+    ready["second"].wait(5)
     time.sleep(0.06)
     holder.commit(); holder.close()
     a.join(10); b.join(10)
