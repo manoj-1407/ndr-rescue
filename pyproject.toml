@@ -7,5 +7,8 @@ dependencies = ["argon2-cffi>=23", "cryptography>=42", "fastapi", "pydantic>=2",
 [project.optional-dependencies]
 dev = ["pytest", "httpx"]
 
+[tool.setuptools]
+packages = ["app"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
