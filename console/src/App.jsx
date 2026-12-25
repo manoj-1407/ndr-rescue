@@ -1,31 +1,37 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { api, ApiError, fetchPublicStatus } from "./api.js";
+import AboutPage from "./AboutPage.jsx";
 import ApiDocsPage from "./ApiDocsPage.jsx";
 import ArchPage from "./ArchPage.jsx";
 import EvalLab from "./EvalLab.jsx";
 import Landing from "./Landing.jsx";
 import NotFound from "./NotFound.jsx";
 import SafetyPage from "./SafetyPage.jsx";
+import SandboxPage from "./SandboxPage.jsx";
 import Simulator from "./Simulator.jsx";
 
 const HASH_TO_VIEW = {
   "": "landing",
   "/": "landing",
   "/simulator": "sim",
+  "/sandbox": "sandbox",
   "/eval": "eval",
   "/architecture": "arch",
   "/safety": "safety",
   "/api": "api",
+  "/about": "about",
   "/console": "console",
   "/login": "login",
 };
 const VIEW_TO_HASH = {
   landing: "#/",
   sim: "#/simulator",
+  sandbox: "#/sandbox",
   eval: "#/eval",
   arch: "#/architecture",
   safety: "#/safety",
   api: "#/api",
+  about: "#/about",
   console: "#/console",
   login: "#/login",
 };
@@ -170,6 +176,13 @@ export default function App() {
 
   return (
     <div className="shell">
+      <div className="splash" aria-hidden="true">
+        <LogoMark />
+        <span className="mono" style={{ fontSize: 11.5, color: "var(--ink-3)", letterSpacing: "0.08em" }}>
+          DELLIVERY · NDR RESCUE
+        </span>
+        <div className="splash-bar"><i /></div>
+      </div>
       <div className="scroll-progress" style={{ width: `${scrollPct}%` }} aria-hidden="true" />
       {!online && (
         <div className="offline-bar" role="status">
@@ -188,10 +201,12 @@ export default function App() {
           <nav className="nav-tabs" aria-label="Primary">
             <button className={`tab ${view === "landing" ? "active" : ""}`} onClick={() => navigate("landing")}>Overview</button>
             <button className={`tab ${view === "sim" ? "active" : ""}`} onClick={() => navigate("sim")}>Simulator</button>
+            <button className={`tab ${view === "sandbox" ? "active" : ""}`} onClick={() => navigate("sandbox")}>TMS Feed</button>
             <button className={`tab ${view === "eval" ? "active" : ""}`} onClick={() => navigate("eval")}>Eval Lab</button>
-            <button className={`tab ${view === "arch" ? "active" : ""}`} onClick={() => navigate("arch")}>Architecture</button>
+            <button className={`tab ${view === "arch" ? "active" : ""}`} onClick={() => navigate("arch")}>Arch</button>
             <button className={`tab ${view === "safety" ? "active" : ""}`} onClick={() => navigate("safety")}>Safety</button>
             <button className={`tab ${view === "api" ? "active" : ""}`} onClick={() => navigate("api")}>API</button>
+            <button className={`tab ${view === "about" ? "active" : ""}`} onClick={() => navigate("about")}>Story</button>
             <button className={`tab ${view === "console" || view === "login" ? "active" : ""}`} onClick={openConsole}>Cases</button>
           </nav>
 
@@ -236,10 +251,12 @@ export default function App() {
           <nav className="mobile-drawer" aria-label="Mobile navigation">
             <button className={`mobile-link ${view === "landing" ? "active" : ""}`} onClick={() => navigate("landing")}>Overview</button>
             <button className={`mobile-link ${view === "sim" ? "active" : ""}`} onClick={() => navigate("sim")}>Live Simulator</button>
+            <button className={`mobile-link ${view === "sandbox" ? "active" : ""}`} onClick={() => navigate("sandbox")}>Live TMS Feed</button>
             <button className={`mobile-link ${view === "eval" ? "active" : ""}`} onClick={() => navigate("eval")}>Evaluation Lab</button>
             <button className={`mobile-link ${view === "arch" ? "active" : ""}`} onClick={() => navigate("arch")}>Architecture</button>
             <button className={`mobile-link ${view === "safety" ? "active" : ""}`} onClick={() => navigate("safety")}>Safety &amp; PII</button>
             <button className={`mobile-link ${view === "api" ? "active" : ""}`} onClick={() => navigate("api")}>API Docs</button>
+            <button className={`mobile-link ${view === "about" ? "active" : ""}`} onClick={() => navigate("about")}>Build Story</button>
             <button className={`mobile-link ${view === "console" || view === "login" ? "active" : ""}`} onClick={openConsole}>Ops Console</button>
           </nav>
         )}
@@ -258,9 +275,12 @@ export default function App() {
             onOpenSimulator={() => navigate("sim")}
             onOpenConsole={openConsole}
             onOpenEval={() => navigate("eval")}
+            onOpenSandbox={() => navigate("sandbox")}
           />
         ) : view === "sim" ? (
           <Simulator onNotify={notify} />
+        ) : view === "sandbox" ? (
+          <SandboxPage onNotify={notify} onOpenSimulator={() => navigate("sim")} />
         ) : view === "eval" ? (
           <EvalLab />
         ) : view === "arch" ? (
@@ -269,6 +289,8 @@ export default function App() {
           <SafetyPage />
         ) : view === "api" ? (
           <ApiDocsPage onNotify={notify} />
+        ) : view === "about" ? (
+          <AboutPage onOpenConsole={openConsole} onOpenSimulator={() => navigate("sim")} />
         ) : view === "notfound" ? (
           <NotFound onGoHome={() => navigate("landing")} />
         ) : view === "login" || !me ? (
@@ -311,10 +333,12 @@ export default function App() {
           <div className="footer-links">
             <button onClick={() => navigate("landing")}>Overview</button>
             <button onClick={() => navigate("sim")}>Simulator</button>
+            <button onClick={() => navigate("sandbox")}>TMS Feed</button>
             <button onClick={() => navigate("eval")}>Eval Lab</button>
             <button onClick={() => navigate("arch")}>Architecture</button>
             <button onClick={() => navigate("safety")}>Safety &amp; PII</button>
             <button onClick={() => navigate("api")}>API Docs</button>
+            <button onClick={() => navigate("about")}>Build Story</button>
             <button onClick={openConsole}>Ops Console</button>
           </div>
           <div className="mono" style={{ textAlign: "right", fontSize: 11.5 }}>
@@ -330,10 +354,12 @@ export default function App() {
           actions={[
             { label: "Overview & ROI Calculator", hint: "#/", run: () => navigate("landing") },
             { label: "Live WhatsApp Simulator", hint: "#/simulator", run: () => navigate("sim") },
+            { label: "Live TMS Sandbox Explorer (2,000 events)", hint: "#/sandbox", run: () => navigate("sandbox") },
             { label: "Evaluation Lab (Benchmarks)", hint: "#/eval", run: () => navigate("eval") },
             { label: "Architecture & State Machine", hint: "#/architecture", run: () => navigate("arch") },
             { label: "Safety, Consent & PII Masker", hint: "#/safety", run: () => navigate("safety") },
             { label: "API Docs & cURL Reference", hint: "#/api", run: () => navigate("api") },
+            { label: "5-Day Build Story & Week-1 Metrics", hint: "#/about", run: () => navigate("about") },
             { label: "Ops Console (Cases)", hint: "#/console", run: openConsole },
             { label: `Switch to ${theme === "light" ? "Dark" : "Light"} Mode`, hint: "Theme", run: () => setTheme((t) => (t === "light" ? "dark" : "light")) },
           ]}

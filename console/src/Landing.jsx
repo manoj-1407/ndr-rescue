@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import RouteCanvas from "./RouteCanvas.jsx";
+import ScrollReveal from "./ScrollReveal.jsx";
 import TiltCard from "./TiltCard.jsx";
 
 const STAGES = [
@@ -61,9 +62,20 @@ const STORY_AFTER = [
   { n: "Outcome", title: "<24% RTO · 0 dupes", desc: "Rescued shipment lands on next run. Ambiguous writes route safely to Ops Console." },
 ];
 
-export default function Landing({ theme = "light", status, onOpenSimulator, onOpenConsole, onOpenEval }) {
+export default function Landing({ theme = "light", status, onOpenSimulator, onOpenConsole, onOpenEval, onOpenSandbox }) {
   const [stage, setStage] = useState(0);
   const [storyMode, setStoryMode] = useState("after");
+  const [scrollY, setScrollY] = useState(0);
+
+  useEffect(() => {
+    const onScroll = () => setScrollY(Math.min(600, window.scrollY || 0));
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
+  const heroTiltX = (scrollY / 600) * 14;
+  const heroScale = Math.max(0.92, 1 - (scrollY / 600) * 0.06);
+  const heroShiftY = scrollY * 0.08;
   const [orders, setOrders] = useState(100000);
   const [ndrPct, setNdrPct] = useState(18);
   const [rtoPct, setRtoPct] = useState(31);
@@ -104,14 +116,22 @@ export default function Landing({ theme = "light", status, onOpenSimulator, onOp
             <button className="btn btn-lg" onClick={onOpenEval}>
               Eval Benchmarks
             </button>
+            <button className="btn btn-lg" onClick={onOpenSandbox}>
+              Live TMS Feed
+            </button>
           </div>
         </div>
 
-        <div className="route-canvas-wrap">
-          <RouteCanvas theme={theme} />
-          <div className="canvas-hud">
-            <span><strong style={{ color: "var(--ok)" }}>●</strong> Verified Rescue &nbsp; <strong style={{ color: "var(--accent)" }}>●</strong> Active NDR</span>
-            <span>{status ? `${status.interpreter} · ${status.worker_mode}` : "move cursor to repel hubs"}</span>
+        <div className="hero-3d-stage">
+          <div
+            className="hero-3d-inner route-canvas-wrap"
+            style={{ transform: `rotateX(${heroTiltX.toFixed(2)}deg) scale(${heroScale.toFixed(3)}) translateY(${heroShiftY.toFixed(1)}px)` }}
+          >
+            <RouteCanvas theme={theme} />
+            <div className="canvas-hud">
+              <span><strong style={{ color: "var(--ok)" }}>●</strong> Verified Rescue &nbsp; <strong style={{ color: "var(--accent)" }}>●</strong> Active NDR</span>
+              <span>{status ? `${status.interpreter} · ${status.worker_mode}` : "move cursor to repel hubs"}</span>
+            </div>
           </div>
         </div>
       </section>
@@ -137,6 +157,7 @@ export default function Landing({ theme = "light", status, onOpenSimulator, onOp
       </section>
 
       {/* STORYTELLING: BEFORE VS AFTER */}
+      <ScrollReveal mode="tilt3d">
       <section className="band">
         <div className="band-head">
           <div>
@@ -162,8 +183,10 @@ export default function Landing({ theme = "light", status, onOpenSimulator, onOp
           ))}
         </div>
       </section>
+      </ScrollReveal>
 
       {/* INTERACTIVE ROI CALCULATOR */}
+      <ScrollReveal mode="lift">
       <section className="band">
         <div className="band-head">
           <div>
@@ -229,8 +252,10 @@ export default function Landing({ theme = "light", status, onOpenSimulator, onOp
           </div>
         </div>
       </section>
+      </ScrollReveal>
 
       {/* ARCHITECTURE */}
+      <ScrollReveal mode="tilt3d">
       <section className="band">
         <div className="band-head">
           <div>
@@ -257,8 +282,10 @@ export default function Landing({ theme = "light", status, onOpenSimulator, onOp
           </div>
         </TiltCard>
       </section>
+      </ScrollReveal>
 
       {/* ENGINEERING BENTO */}
+      <ScrollReveal mode="lift">
       <section className="band" style={{ borderBottom: "none" }}>
         <div className="band-head">
           <div>
@@ -304,6 +331,7 @@ export default function Landing({ theme = "light", status, onOpenSimulator, onOp
           </TiltCard>
         </div>
       </section>
+      </ScrollReveal>
     </div>
   );
 }
