@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { evalMessage, evalStart } from "./api.js";
+import { IconCopy, IconSend, IconZap } from "./Icons.jsx";
 
 const QUICK = [
   { label: "Hinglish reschedule", text: "kal shaam deliver kar do" },
@@ -82,14 +83,8 @@ export default function Simulator({ onNotify }) {
     try {
       const { data, ms } = await evalMessage(cid, clean);
       const out = (data.messages || []).map((m) => ({ dir: "outbound", text: m.text, at: now() }));
-      setMessages((prev) => [
-        ...prev,
-        ...(out.length ? out : [{ dir: "sys", text: "Suppressed by policy / opted out", at: now() }]),
-      ]);
-      setTrace((prev) => [
-        { path: `POST /api/eval/conversations/${cid.slice(0, 8)}…/messages`, ms, req: { text: clean }, res: data },
-        ...prev,
-      ]);
+      setMessages((prev) => [...prev, ...(out.length ? out : [{ dir: "sys", text: "Suppressed by policy / opted out", at: now() }])]);
+      setTrace((prev) => [{ path: `POST /api/eval/conversations/${cid.slice(0, 8)}…/messages`, ms, req: { text: clean }, res: data }, ...prev]);
     } catch (err) {
       onNotify?.(err.message, "err");
     } finally {
@@ -104,22 +99,20 @@ export default function Simulator({ onNotify }) {
   };
 
   return (
-    <div className="wrap-wide">
-      <div className="band-head">
+    <div className="workspace-content">
+      <div className="page-head">
         <div>
-          <span className="hero-kicker" style={{ marginBottom: 8 }}>Interactive Sandbox</span>
-          <h2>Live WhatsApp Simulator</h2>
-          <p>Exercises the exact <code>/api/eval/conversations</code> endpoints against the live Dellivery TMS sandbox.</p>
+          <h1>Live WhatsApp Simulator</h1>
+          <p>Exercises the exact <code>/api/eval/conversations</code> contract against the live Dellivery TMS sandbox.</p>
         </div>
-        <button className="btn btn-sm" onClick={copyCurl}>Copy cURL</button>
+        <button className="btn btn-sm" onClick={copyCurl}><IconCopy size={14} /> Copy cURL</button>
       </div>
 
-      <div className="sim-layout">
-        {/* Setup Column */}
-        <div className="panel panel-pad">
-          <h3 style={{ fontSize: 15, marginBottom: 12 }}>Shipment Connection</h3>
-          <button className="btn btn-accent" style={{ width: "100%", marginBottom: 14 }} onClick={autoCreate} disabled={creating}>
-            {creating ? "Provisioning…" : "Auto-Create Sandbox AWB"}
+      <div className="sim-grid">
+        <div className="card card-pad">
+          <h3 style={{ fontSize: 15, marginBottom: 12 }}>1. Connect Shipment</h3>
+          <button className="btn btn-brand" style={{ width: "100%", marginBottom: 14 }} onClick={autoCreate} disabled={creating}>
+            <IconZap size={14} /> {creating ? "Provisioning…" : "Auto-Create Sandbox AWB"}
           </button>
           <form onSubmit={start} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <label className="field">
@@ -135,9 +128,9 @@ export default function Simulator({ onNotify }) {
             </button>
           </form>
 
-          <div style={{ marginTop: 18, paddingTop: 16, borderTop: "1px solid var(--border)" }}>
-            <span className="bento-kicker" style={{ display: "block", marginBottom: 8 }}>Quick Prompts</span>
-            <div className="chip-grid">
+          <div style={{ marginTop: 18, paddingTop: 14, borderTop: "1px solid var(--border)" }}>
+            <div className="dim" style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 8 }}>Quick Prompts</div>
+            <div className="chip-row">
               {QUICK.map((q) => (
                 <button key={q.label} className="chip" disabled={!cid || busy} onClick={() => send(q.text)}>
                   {q.label}
@@ -148,20 +141,19 @@ export default function Simulator({ onNotify }) {
 
           {cid && (
             <div style={{ marginTop: 16, paddingTop: 14, borderTop: "1px solid var(--border)" }}>
-              <span className="bento-kicker">Session ID</span>
-              <div className="mono" style={{ fontSize: 10.5, wordBreak: "break-all", color: "var(--ink-3)", marginTop: 4 }}>{cid}</div>
+              <div className="dim" style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase" }}>Session ID</div>
+              <div className="mono dim" style={{ fontSize: 10.5, wordBreak: "break-all", marginTop: 4 }}>{cid}</div>
             </div>
           )}
         </div>
 
-        {/* Phone Frame */}
         <div className="phone-frame">
-          <div className="phone-notch">
+          <div className="phone-status">
             <span>{now()}</span>
             <span>5G · 100%</span>
           </div>
-          <div className="wa-bar">
-            <div className="wa-ava">D</div>
+          <div className="wa-head">
+            <div className="wa-avatar">D</div>
             <div>
               <div style={{ fontWeight: 600, fontSize: 13.5 }}>Dellivery NDR Desk</div>
               <div style={{ fontSize: 11, opacity: 0.85 }}>{cid ? "online · verified agent" : "ready to connect"}</div>
@@ -169,7 +161,7 @@ export default function Simulator({ onNotify }) {
           </div>
           <ul className="wa-feed">
             {messages.length === 0 && (
-              <li style={{ margin: "auto", textAlign: "center", fontSize: 12.5, opacity: 0.65, padding: 20 }}>
+              <li style={{ margin: "auto", textAlign: "center", fontSize: 12.5, opacity: 0.7, padding: 20 }}>
                 Create a sandbox AWB on the left and press <strong>Start Conversation</strong>.
               </li>
             )}
@@ -181,44 +173,30 @@ export default function Simulator({ onNotify }) {
               ) : (
                 <li key={i} className={`msg ${m.dir}`}>
                   <div>{m.text}</div>
-                  <div className="msg-meta">
-                    <span />
-                    <span>{m.at}{m.dir === "inbound" ? " ✓✓" : ""}</span>
-                  </div>
+                  <div className="msg-meta"><span /><span>{m.at}{m.dir === "inbound" ? " ✓✓" : ""}</span></div>
                 </li>
               )
             )}
-            {busy && (
-              <li className="msg outbound">
-                <span className="typing"><i /><i /><i /></span>
-              </li>
-            )}
+            {busy && <li className="msg outbound"><span className="typing"><i /><i /><i /></span></li>}
             <div ref={endRef} />
           </ul>
           <form className="msg-compose" onSubmit={(e) => { e.preventDefault(); send(); }}>
-            <input
-              className="input"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder={cid ? "Type in EN, Hinglish, HI, TA…" : "Start session first"}
-              disabled={!cid || busy}
-            />
-            <button className="btn btn-ink btn-sm" style={{ borderRadius: 999, height: 36, padding: "0 14px" }} type="submit" disabled={!cid || busy || !input.trim()}>
-              Send
+            <input className="input" value={input} onChange={(e) => setInput(e.target.value)} placeholder={cid ? "Type in EN, Hinglish, HI, TA…" : "Start session first"} disabled={!cid || busy} />
+            <button className="btn btn-brand btn-icon" style={{ borderRadius: 999, width: 36, height: 36 }} type="submit" disabled={!cid || busy || !input.trim()} aria-label="Send message">
+              <IconSend size={14} />
             </button>
           </form>
         </div>
 
-        {/* Inspector Column */}
-        <div className="panel panel-pad">
+        <div className="card card-pad">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
             <h3 style={{ fontSize: 15 }}>API Contract Inspector</h3>
             {trace.length > 0 && <span className="badge badge-ok">{trace.length} calls</span>}
           </div>
           {trace.length === 0 ? (
-            <p className="dim" style={{ fontSize: 13 }}>Every request, response JSON, and round-trip latency appears here live.</p>
+            <p className="dim" style={{ fontSize: 13 }}>Every request, response JSON, and latency appears here live.</p>
           ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 12, maxHeight: 540, overflowY: "auto" }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 12, maxHeight: 520, overflowY: "auto" }}>
               {trace.map((item, i) => (
                 <div key={i}>
                   <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, marginBottom: 5 }}>

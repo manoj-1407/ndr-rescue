@@ -36,6 +36,22 @@ export async function fetchEvalSummary() {
   return res.json();
 }
 
+export async function fetchTemplates() {
+  const res = await fetch("/api/templates");
+  if (!res.ok) throw new Error("templates unavailable");
+  return res.json();
+}
+
+export async function inspectMessage(text) {
+  const res = await fetch("/api/playground/inspect", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+  if (!res.ok) throw new Error("playground unavailable");
+  return res.json();
+}
+
 export async function evalStart(awb, tmsApiKey) {
   const t0 = performance.now();
   const res = await fetch("/api/eval/conversations", {

@@ -1,85 +1,68 @@
 import React from "react";
+import { IconCopy } from "./Icons.jsx";
 
-const ENDPOINTS = [
+const GROUPS = [
   {
-    group: "Evaluator Contract (fixed by brief)",
+    title: "Evaluator Contract (fixed by brief)",
     items: [
       {
         method: "POST",
         path: "/api/eval/conversations",
         desc: "Starts a conversation for an AWB by reading it from the TMS sandbox with the supplied key.",
-        curl: `curl -sS -X POST ${window.location.origin}/api/eval/conversations \\
-  -H "Content-Type: application/json" \\
-  -d '{"awb":"DLVS...","tms_api_key":"YOUR_SANDBOX_KEY"}'`,
+        curl: (o) => `curl -sS -X POST ${o}/api/eval/conversations \\\n  -H "Content-Type: application/json" \\\n  -d '{"awb":"DLVS...","tms_api_key":"YOUR_SANDBOX_KEY"}'`,
       },
       {
         method: "POST",
         path: "/api/eval/conversations/{id}/messages",
-        desc: "Sends one customer message, runs policy + any TMS write-back + read-back, and returns released replies.",
-        curl: `curl -sS -X POST ${window.location.origin}/api/eval/conversations/{ID}/messages \\
-  -H "Content-Type: application/json" \\
-  -d '{"text":"tomorrow evening"}'`,
+        desc: "Delivers one customer message, runs policy + any TMS write-back + read-back, and returns released replies.",
+        curl: (o) => `curl -sS -X POST ${o}/api/eval/conversations/{ID}/messages \\\n  -H "Content-Type: application/json" \\\n  -d '{"text":"tomorrow evening"}'`,
       },
     ],
   },
   {
-    group: "Ops & Observability",
+    title: "Playground, Observability & Ops",
     items: [
-      {
-        method: "GET",
-        path: "/healthz",
-        desc: "Returns service liveness and any unset client config variable names (never values).",
-        curl: `curl -sS ${window.location.origin}/healthz`,
-      },
-      {
-        method: "GET",
-        path: "/api/status",
-        desc: "Non-sensitive runtime summary (interpreter mode, worker mode, supported languages).",
-        curl: `curl -sS ${window.location.origin}/api/status`,
-      },
-      {
-        method: "GET",
-        path: "/api/eval-summary",
-        desc: "Returns the real committed frozen evaluation JSON metrics from eval/*.result.json.",
-        curl: `curl -sS ${window.location.origin}/api/eval-summary`,
-      },
+      { method: "POST", path: "/api/playground/inspect", desc: "Runs real PII tokeniser, IST date resolver, opt-out check & RuleInterpreter (no DB).", curl: (o) => `curl -sS -X POST ${o}/api/playground/inspect -H "Content-Type: application/json" -d '{"text":"kal shaam 9876543210"}'` },
+      { method: "GET", path: "/api/templates", desc: "Returns all fixed customer reply templates in EN, Hinglish, Hindi & Tamil.", curl: (o) => `curl -sS ${o}/api/templates` },
+      { method: "GET", path: "/api/eval-summary", desc: "Returns committed frozen evaluation metrics from eval/*.result.json.", curl: (o) => `curl -sS ${o}/api/eval-summary` },
+      { method: "GET", path: "/healthz", desc: "Liveness & unset client configuration variable names (never secrets).", curl: (o) => `curl -sS ${o}/healthz` },
     ],
   },
 ];
 
 export default function ApiDocsPage({ onNotify }) {
+  const origin = window.location.origin;
   return (
-    <div className="wrap-wide">
-      <div className="band-head">
+    <div className="workspace-content">
+      <div className="page-head">
         <div>
-          <span className="hero-kicker" style={{ marginBottom: 8 }}>HTTP Reference</span>
-          <h2>API Endpoints &amp; Contracts</h2>
-          <p>Copyable commands for testing the live deployment directly.</p>
+          <h1>API Reference</h1>
+          <p>Live endpoints and copyable cURL commands for testing this deployment.</p>
         </div>
       </div>
 
-      {ENDPOINTS.map((grp) => (
-        <div key={grp.group} style={{ marginBottom: 24 }}>
-          <h3 style={{ fontSize: 16, marginBottom: 12 }}>{grp.group}</h3>
+      {GROUPS.map((g) => (
+        <div key={g.title} style={{ marginBottom: 24 }}>
+          <h3 style={{ fontSize: 15, marginBottom: 12 }}>{g.title}</h3>
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            {grp.items.map((ep) => (
-              <div key={ep.path} className="panel panel-pad">
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 6 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                    <span className={`badge ${ep.method === "POST" ? "badge-accent" : "badge-ok"}`}>{ep.method}</span>
-                    <code className="mono" style={{ fontSize: 13.5, fontWeight: 600 }}>{ep.path}</code>
+            {g.items.map((ep) => {
+              const cmd = ep.curl(origin);
+              return (
+                <div key={ep.path} className="card card-pad">
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 6 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <span className={`badge badge-no-dot ${ep.method === "POST" ? "badge-accent" : "badge-ok"}`}>{ep.method}</span>
+                      <code style={{ fontWeight: 600, fontSize: 13 }}>{ep.path}</code>
+                    </div>
+                    <button className="btn btn-sm" onClick={() => { navigator.clipboard?.writeText(cmd); onNotify?.("Copied cURL", "ok"); }}>
+                      <IconCopy size={13} /> Copy
+                    </button>
                   </div>
-                  <button
-                    className="btn btn-sm"
-                    onClick={() => { navigator.clipboard?.writeText(ep.curl); onNotify?.("Copied cURL"); }}
-                  >
-                    Copy cURL
-                  </button>
+                  <p className="dim" style={{ margin: "0 0 10px", fontSize: 13 }}>{ep.desc}</p>
+                  <pre className="code-box">{cmd}</pre>
                 </div>
-                <p className="dim" style={{ margin: "0 0 10px", fontSize: 13 }}>{ep.desc}</p>
-                <pre className="code-box">{ep.curl}</pre>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       ))}

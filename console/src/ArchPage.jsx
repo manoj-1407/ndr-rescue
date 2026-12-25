@@ -24,45 +24,39 @@ const MODULES = [
   ["app/outbound.py", "Single release door enforcing STOP consent under FOR UPDATE lock."],
   ["app/jobs.py + worker.py", "PostgreSQL SKIP LOCKED job queue with leases and fencing tokens."],
   ["app/crypto.py", "AES-256-GCM keyring, HMAC lookup, Secret wrapper."],
+  ["app/db.py", "PostgreSQL connection pooling (psycopg_pool) + sequential SQL migrations."],
+  ["app/metrics.py", "Non-inflated M5 metrics separating verified rescues from RTO & operator overrides."],
 ];
 
 export default function ArchPage() {
   const [picked, setPicked] = useState(STATE_MACHINE[5]);
 
   return (
-    <div className="wrap-wide">
-      <div className="band-head">
+    <div className="workspace-content">
+      <div className="page-head">
         <div>
-          <span className="hero-kicker" style={{ marginBottom: 8 }}>System Design &amp; Trade-offs</span>
-          <h2>Modular Monolith on PostgreSQL 16</h2>
-          <p>
-            No Redis, no Kafka, no microservices. State changes and follow-up job enqueues commit in a single ACID transaction.
-          </p>
+          <h1>Architecture &amp; State Machine</h1>
+          <p>Modular monolith on PostgreSQL 16. No Redis, no Kafka, no microservices—state changes and job enqueues commit atomically.</p>
         </div>
       </div>
 
-      {/* Interactive State Machine */}
-      <div className="panel panel-pad" style={{ marginBottom: 20 }}>
-        <h3 style={{ fontSize: 16, marginBottom: 12 }}>Interactive Case State Machine (12 states)</h3>
-        <div className="chip-grid" style={{ marginBottom: 16 }}>
+      <div className="card card-pad" style={{ marginBottom: 20 }}>
+        <h3 style={{ fontSize: 16, marginBottom: 12 }}>Interactive Case Lifecycle (12 states · 144 pairs tested)</h3>
+        <div className="chip-row" style={{ marginBottom: 14 }}>
           {STATE_MACHINE.map((st) => (
-            <button
-              key={st.s}
-              className={`chip ${picked.s === st.s ? "active" : ""}`}
-              onClick={() => setPicked(st)}
-            >
+            <button key={st.s} className={`chip ${picked.s === st.s ? "active" : ""}`} onClick={() => setPicked(st)}>
               {st.s}
             </button>
           ))}
         </div>
         <div style={{ padding: 16, borderRadius: 10, background: "var(--surface-2)", border: "1px solid var(--border)" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
             <span className={`badge badge-${picked.s}`}>{picked.s}</span>
             <span className="dim" style={{ fontSize: 12.5 }}>
-              {picked.next.length === 0 ? "Terminal state (no outgoing edges)" : "Allowed transitions →"}
+              {picked.next.length === 0 ? "Terminal state" : "Allowed next states:"}
             </span>
             {picked.next.map((n) => (
-              <button key={n} className="chip" style={{ padding: "2px 8px", fontSize: 11 }} onClick={() => setPicked(STATE_MACHINE.find((x) => x.s === n))}>
+              <button key={n} className="chip" style={{ height: 24, fontSize: 11 }} onClick={() => setPicked(STATE_MACHINE.find((x) => x.s === n))}>
                 {n}
               </button>
             ))}
@@ -71,8 +65,7 @@ export default function ArchPage() {
         </div>
       </div>
 
-      {/* Module Map */}
-      <div className="panel" style={{ overflow: "hidden" }}>
+      <div className="card" style={{ overflow: "hidden" }}>
         <div className="table-wrap">
           <table>
             <thead>
@@ -83,7 +76,7 @@ export default function ArchPage() {
             </thead>
             <tbody>
               {MODULES.map(([file, desc]) => (
-                <tr key={file} style={{ cursor: "default" }}>
+                <tr key={file}>
                   <td className="mono" style={{ fontWeight: 600, whiteSpace: "nowrap" }}>{file}</td>
                   <td style={{ color: "var(--ink-2)" }}>{desc}</td>
                 </tr>

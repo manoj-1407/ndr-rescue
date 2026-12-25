@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { IconZap } from "./Icons.jsx";
 
 const TMS = "https://d2fx6o52qv8n2b.cloudfront.net";
 
@@ -26,7 +27,7 @@ export default function SandboxPage({ onNotify, onOpenSimulator }) {
       if (!r.ok) throw new Error(`Sandbox returned HTTP ${r.status}`);
       const d = await r.json();
       setApiKey(d.api_key);
-      onNotify?.("Created sandbox tenant key with 2,000 real NDR events", "ok");
+      onNotify?.("Created sandbox key with 2,000 live NDR events", "ok");
       await loadPage(d.api_key, 1);
     } catch (e) {
       setError(e.message || "Could not reach TMS sandbox");
@@ -65,8 +66,7 @@ export default function SandboxPage({ onNotify, onOpenSimulator }) {
         headers: { Authorization: `Bearer ${apiKey.trim()}` },
       });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const d = await r.json();
-      setSelected({ loading: false, awb, data: d });
+      setSelected({ loading: false, awb, data: await r.json() });
     } catch (e) {
       setSelected({ loading: false, awb, error: e.message });
     }
@@ -81,52 +81,32 @@ export default function SandboxPage({ onNotify, onOpenSimulator }) {
         headers: { Authorization: `Bearer ${apiKey.trim()}` },
       });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const d = await r.json();
-      setPinResult({ loading: false, data: d });
+      setPinResult({ loading: false, data: await r.json() });
     } catch (e) {
       setPinResult({ loading: false, error: e.message });
     }
   };
 
   return (
-    <div className="wrap-wide">
-      <div className="band-head">
+    <div className="workspace-content">
+      <div className="page-head">
         <div>
-          <span className="hero-kicker" style={{ marginBottom: 8 }}>Live TMS Feed · Real Paginated Data</span>
-          <h2>Sandbox Explorer</h2>
-          <p>
-            Browse real paginated <code>GET /v1/ndr</code> records (2,000 events per tenant), inspect shipment timelines, and test live pincode serviceability straight against Dellivery&apos;s CloudFront TMS sandbox.
-          </p>
+          <h1>TMS Feed Explorer</h1>
+          <p>Browse real paginated <code>GET /v1/ndr</code> records (2,000 events per tenant), inspect shipment timelines, and verify pincode serviceability live.</p>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <button className="btn btn-accent" onClick={createKeyAndLoad} disabled={busy}>
-            {busy ? "Loading…" : "Auto-Generate Key & Load Feed"}
+          <button className="btn btn-brand" onClick={createKeyAndLoad} disabled={busy}>
+            <IconZap size={14} /> {busy ? "Loading…" : "Auto-Generate Key & Load Feed"}
           </button>
-          <button className="btn" onClick={onOpenSimulator}>Open Simulator →</button>
+          <button className="btn" onClick={onOpenSimulator}>Open Simulator</button>
         </div>
       </div>
 
-      {/* Controls */}
-      <div className="glass-panel filter-bar" style={{ marginBottom: 16 }}>
-        <input
-          className="input mono"
-          type="password"
-          style={{ flex: 1, minWidth: 220 }}
-          value={apiKey}
-          onChange={(e) => setApiKey(e.target.value)}
-          placeholder="Paste sandbox Bearer key or click Auto-Generate"
-        />
-        <button className="btn btn-ink btn-sm" onClick={() => loadPage(apiKey, 1)} disabled={busy || !apiKey.trim()}>
-          Load Page 1
-        </button>
+      <div className="card toolbar">
+        <input className="input mono" type="password" style={{ flex: 1, minWidth: 220 }} value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="Paste sandbox Bearer key or click Auto-Generate" />
+        <button className="btn btn-ink btn-sm" onClick={() => loadPage(apiKey, 1)} disabled={busy || !apiKey.trim()}>Load Page 1</button>
         <form onSubmit={checkPin} style={{ display: "flex", gap: 6, alignItems: "center" }}>
-          <input
-            className="input mono"
-            style={{ width: 110 }}
-            value={pin}
-            onChange={(e) => setPin(e.target.value)}
-            placeholder="Pincode"
-          />
+          <input className="input mono" style={{ width: 105 }} value={pin} onChange={(e) => setPin(e.target.value)} placeholder="Pincode" />
           <button className="btn btn-sm" type="submit" disabled={!apiKey.trim()}>Check Pin</button>
         </form>
         {pinResult && !pinResult.loading && pinResult.data && (
@@ -134,35 +114,23 @@ export default function SandboxPage({ onNotify, onOpenSimulator }) {
             {pinResult.data.pincode}: {pinResult.data.serviceable ? "serviceable" : "not serviceable"}
           </span>
         )}
-        {pinResult && !pinResult.loading && pinResult.error && (
-          <span className="badge badge-warn">{pinResult.error}</span>
-        )}
       </div>
 
       {error && <div role="alert" className="alert-err" style={{ marginBottom: 14 }}>{error}</div>}
 
-      <div className="detail-grid" style={{ gridTemplateColumns: "1.25fr 0.75fr" }}>
-        {/* Paginated NDR Table */}
-        <div className="panel" style={{ overflow: "hidden" }}>
+      <div className="grid-2" style={{ gridTemplateColumns: "1.2fr 0.8fr" }}>
+        <div className="card" style={{ overflow: "hidden" }}>
           <div className="table-wrap">
             <table>
               <thead>
-                <tr>
-                  <th>awb</th>
-                  <th>brand</th>
-                  <th>reason</th>
-                  <th>city / pin</th>
-                  <th>cod</th>
-                </tr>
+                <tr><th>awb</th><th>brand</th><th>reason</th><th>city / pin</th><th>cod</th></tr>
               </thead>
               <tbody>
                 {busy && events.length === 0 ? (
-                  [1, 2, 3, 4, 5].map((n) => (
-                    <tr key={n}><td colSpan="5"><div className="skel" style={{ height: 22 }} /></td></tr>
-                  ))
+                  [1, 2, 3, 4].map((n) => <tr key={n}><td colSpan="5"><div className="skel" /></td></tr>)
                 ) : (
                   events.map((ev) => (
-                    <tr key={ev.ndr_id} onClick={() => inspectShipment(ev.awb)}>
+                    <tr key={ev.ndr_id} className="clickable" onClick={() => inspectShipment(ev.awb)}>
                       <td className="mono" style={{ fontWeight: 600 }}>{ev.awb}</td>
                       <td>{ev.brand}</td>
                       <td><span className="badge badge-info">{ev.reason_code}</span></td>
@@ -172,17 +140,13 @@ export default function SandboxPage({ onNotify, onOpenSimulator }) {
                   ))
                 )}
                 {!busy && events.length === 0 && (
-                  <tr>
-                    <td colSpan="5" style={{ textAlign: "center", padding: 36, color: "var(--ink-3)" }}>
-                      Click <strong>Auto-Generate Key &amp; Load Feed</strong> to fetch live paginated NDR events.
-                    </td>
-                  </tr>
+                  <tr><td colSpan="5" style={{ textAlign: "center", padding: 36, color: "var(--ink-3)" }}>Click <strong>Auto-Generate Key &amp; Load Feed</strong> to fetch live NDR events.</td></tr>
                 )}
               </tbody>
             </table>
           </div>
           <div className="pager">
-            <span>Page {page}{total !== null ? ` · ${total.toLocaleString("en-IN")} total events` : ""}</span>
+            <span>Page {page}{total !== null ? ` · ${total.toLocaleString("en-IN")} total` : ""}</span>
             <div style={{ display: "flex", gap: 6 }}>
               <button className="btn btn-sm" disabled={busy || page <= 1} onClick={() => loadPage(apiKey, page - 1)}>Prev</button>
               <button className="btn btn-sm" disabled={busy || !nextPage} onClick={() => loadPage(apiKey, nextPage)}>Next</button>
@@ -190,13 +154,12 @@ export default function SandboxPage({ onNotify, onOpenSimulator }) {
           </div>
         </div>
 
-        {/* Shipment Inspector */}
-        <div className="glass-panel panel-pad">
+        <div className="card card-pad">
           <h3 style={{ fontSize: 15, marginBottom: 10 }}>Shipment Inspector</h3>
           {!selected ? (
-            <p className="dim" style={{ fontSize: 13 }}>Click any row on the left to fetch live <code>GET /v1/shipments/&#123;awb&#125;</code> status &amp; timeline.</p>
+            <p className="dim" style={{ fontSize: 13 }}>Click any row to fetch live <code>GET /v1/shipments/&#123;awb&#125;</code> status &amp; timeline.</p>
           ) : selected.loading ? (
-            <div><div className="skel" style={{ height: 28, marginBottom: 10 }} /><div className="skel" style={{ height: 180 }} /></div>
+            <div className="skel" style={{ height: 220 }} />
           ) : selected.error ? (
             <div className="alert-err">{selected.error}</div>
           ) : (

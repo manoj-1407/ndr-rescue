@@ -6,7 +6,6 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 
 from fastapi import FastAPI
-from fastapi.responses import RedirectResponse
 
 from . import config, crypto
 from .pii import install_log_redaction
@@ -147,6 +146,63 @@ def create_app() -> FastAPI:
             "caveat": "All sets run against FakeTms with RuleInterpreter. 'Frozen' means unseen by rules, not independent.",
         }
 
+    @app.get("/api/templates")
+    def list_templates():
+        """Returns the real customer reply templates from app/replies.py."""
+        from . import replies
+        return {
+            "languages": list(replies.LANGS),
+            "count": len(replies.T),
+            "templates": replies.T,
+        }
+
+    @app.post("/api/playground/inspect")
+    def playground_inspect(payload: dict):
+        """Runs the real Python PII tokeniser, language detector, opt-out check,
+        date/slot resolver, and RuleInterpreter on a sample message (no DB, no LLM call)."""
+        from . import dates, pii, policy
+        from .interpret import RuleInterpreter, detect_language
+        from .llm_input import CaseContext
+
+        raw = str(payload.get("text") or "")[:500]
+        if not raw.strip():
+            return {"error": "empty_text"}
+        today = dates.today_ist()
+        masked = pii.tokenise(raw, pii.KnownPII())
+        req = dates.resolve_request(raw, today)
+        opt_out = policy.is_opt_out(raw)
+        ctx = CaseContext("CUSTOMER_NOT_REACHABLE", "Dellivery", 1, None, pii.KnownPII())
+        interp = RuleInterpreter().interpret(ctx, [], raw)
+        return {
+            "today_ist": today.isoformat(),
+            "language_detected": detect_language(raw),
+            "is_opt_out": opt_out,
+            "pii": {
+                "masked_text": masked.text,
+                "redacted_count": len(masked.tokens),
+                "token_kinds": sorted({k.strip("[]").rsplit("_", 1)[0] for k in masked.tokens}),
+            },
+            "date": {
+                "status": req.date.status,
+                "day": req.date.day.isoformat() if req.date.day else None,
+                "reason": req.date.reason,
+                "matched": list(req.date.matched),
+            },
+            "slot": {
+                "status": req.slot.status,
+                "slot": req.slot.slot,
+                "reason": req.slot.reason,
+            },
+            "interpretation": {
+                "intent": interp.intent if interp else "unclear",
+                "language": interp.language if interp else "other",
+                "confidence": round(interp.confidence, 2) if interp else 0.0,
+                "address_line1": interp.address_line1 if interp else None,
+                "landmark": interp.landmark if interp else None,
+            },
+            "pincode_candidates": policy.pincode_candidates(raw),
+        }
+
     # absent, not forbidden, when the flag is off: the routes should not exist on a deployment
     # that is not meant for the evaluator.
     if eval_enabled():
@@ -154,17 +210,30 @@ def create_app() -> FastAPI:
         app.include_router(router)
     from .ops_api import router as ops_router
     app.include_router(ops_router)
-    dist = os.path.join(os.path.dirname(__file__), "..", "console", "dist")
+    dist = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "console", "dist"))
     has_console = os.path.isdir(dist)
     if has_console:
-        from fastapi.staticfiles import StaticFiles
-        app.mount("/console", StaticFiles(directory=dist, html=True), name="console")
+        from fastapi import HTTPException
+        from fastapi.responses import FileResponse
 
-    @app.get("/", include_in_schema=False)
-    def root():
-        if has_console:
-            return RedirectResponse(url="/console/")
-        return {"service": "ndr-rescue", "health": "/healthz"}
+        index_html = os.path.join(dist, "index.html")
+
+        @app.get("/", include_in_schema=False)
+        def root():
+            return FileResponse(index_html)
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        def spa_fallback(full_path: str):
+            if full_path.startswith("api/"):
+                raise HTTPException(404, "not found")
+            candidate = os.path.realpath(os.path.join(dist, full_path))
+            if candidate.startswith(dist + os.sep) and os.path.isfile(candidate):
+                return FileResponse(candidate)
+            return FileResponse(index_html)
+    else:
+        @app.get("/", include_in_schema=False)
+        def root():
+            return {"service": "ndr-rescue", "health": "/healthz"}
 
     return app
 
