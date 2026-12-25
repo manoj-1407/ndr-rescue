@@ -1,9 +1,40 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { api, ApiError, fetchPublicStatus } from "./api.js";
-import CustomCursor from "./CustomCursor.jsx";
+import ApiDocsPage from "./ApiDocsPage.jsx";
+import ArchPage from "./ArchPage.jsx";
 import EvalLab from "./EvalLab.jsx";
 import Landing from "./Landing.jsx";
+import NotFound from "./NotFound.jsx";
+import SafetyPage from "./SafetyPage.jsx";
 import Simulator from "./Simulator.jsx";
+
+const HASH_TO_VIEW = {
+  "": "landing",
+  "/": "landing",
+  "/simulator": "sim",
+  "/eval": "eval",
+  "/architecture": "arch",
+  "/safety": "safety",
+  "/api": "api",
+  "/console": "console",
+  "/login": "login",
+};
+const VIEW_TO_HASH = {
+  landing: "#/",
+  sim: "#/simulator",
+  eval: "#/eval",
+  arch: "#/architecture",
+  safety: "#/safety",
+  api: "#/api",
+  console: "#/console",
+  login: "#/login",
+};
+
+function readViewFromHash() {
+  const raw = (window.location.hash || "").replace(/^#/, "");
+  if (raw in HASH_TO_VIEW) return HASH_TO_VIEW[raw];
+  return "notfound";
+}
 
 const STATES = [
   "detected", "contacted", "reminded", "collecting", "confirming",
@@ -48,12 +79,39 @@ function LogoMark() {
 export default function App() {
   const [theme, setTheme] = useState(() => localStorage.getItem("ndr-theme") || "light");
   const [me, setMe] = useState(undefined);
-  const [view, setView] = useState("landing"); // landing | sim | eval | console | login
+  const [view, setView] = useState(() => readViewFromHash());
   const [caseId, setCaseId] = useState(null);
   const [status, setStatus] = useState(null);
   const [toast, setToast] = useState(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [mobileMenu, setMobileMenu] = useState(false);
+  const [online, setOnline] = useState(() => navigator.onLine);
   const [scrollPct, setScrollPct] = useState(0);
+
+  const navigate = useCallback((nextView) => {
+    setCaseId(null);
+    setMobileMenu(false);
+    setView(nextView);
+    const targetHash = VIEW_TO_HASH[nextView];
+    if (targetHash && window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
+
+  useEffect(() => {
+    const onHash = () => setView(readViewFromHash());
+    const onOnline = () => setOnline(true);
+    const onOffline = () => setOnline(false);
+    window.addEventListener("hashchange", onHash);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("hashchange", onHash);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
 
   useEffect(() => {
     const onScroll = () => {
@@ -72,7 +130,12 @@ export default function App() {
   useEffect(() => {
     fetchPublicStatus().then(setStatus).catch(() => setStatus(null));
     api("/me")
-      .then((u) => { setMe(u); setView("console"); })
+      .then((u) => {
+        setMe(u);
+        if (!window.location.hash || window.location.hash === "#/" || window.location.hash === "#/login") {
+          setView("console");
+        }
+      })
       .catch(() => setMe(null));
   }, []);
 
@@ -97,27 +160,25 @@ export default function App() {
   const signOut = async () => {
     await api("/logout", { method: "POST" }).catch(() => {});
     setMe(null);
-    setCaseId(null);
-    setView("landing");
+    navigate("landing");
     notify("Signed out");
   };
 
   const openConsole = () => {
-    if (me) {
-      setCaseId(null);
-      setView("console");
-    } else {
-      setView("login");
-    }
+    navigate(me ? "console" : "login");
   };
 
   return (
     <div className="shell">
       <div className="scroll-progress" style={{ width: `${scrollPct}%` }} aria-hidden="true" />
-      <CustomCursor />
+      {!online && (
+        <div className="offline-bar" role="status">
+          You appear to be offline — live API calls will fail until your connection returns.
+        </div>
+      )}
       <header className="nav">
         <div className="nav-inner">
-          <button className="brand" onClick={() => { setCaseId(null); setView(me ? "console" : "landing"); }}>
+          <button className="brand" onClick={() => navigate(me ? "console" : "landing")}>
             <LogoMark />
             <span>Dellivery</span>
             <span className="brand-divider">/</span>
@@ -125,10 +186,13 @@ export default function App() {
           </button>
 
           <nav className="nav-tabs" aria-label="Primary">
-            <button className={`tab ${view === "landing" ? "active" : ""}`} onClick={() => setView("landing")}>Overview</button>
-            <button className={`tab ${view === "sim" ? "active" : ""}`} onClick={() => setView("sim")}>Simulator</button>
-            <button className={`tab ${view === "eval" ? "active" : ""}`} onClick={() => setView("eval")}>Eval Lab</button>
-            <button className={`tab ${view === "console" || view === "login" ? "active" : ""}`} onClick={openConsole}>cases</button>
+            <button className={`tab ${view === "landing" ? "active" : ""}`} onClick={() => navigate("landing")}>Overview</button>
+            <button className={`tab ${view === "sim" ? "active" : ""}`} onClick={() => navigate("sim")}>Simulator</button>
+            <button className={`tab ${view === "eval" ? "active" : ""}`} onClick={() => navigate("eval")}>Eval Lab</button>
+            <button className={`tab ${view === "arch" ? "active" : ""}`} onClick={() => navigate("arch")}>Architecture</button>
+            <button className={`tab ${view === "safety" ? "active" : ""}`} onClick={() => navigate("safety")}>Safety</button>
+            <button className={`tab ${view === "api" ? "active" : ""}`} onClick={() => navigate("api")}>API</button>
+            <button className={`tab ${view === "console" || view === "login" ? "active" : ""}`} onClick={openConsole}>Cases</button>
           </nav>
 
           <span className="grow" />
@@ -153,12 +217,32 @@ export default function App() {
             {theme === "light" ? "☾" : "☀"}
           </button>
 
+          <button
+            className="btn btn-icon mobile-menu-btn"
+            onClick={() => setMobileMenu((v) => !v)}
+            aria-label="Toggle navigation menu"
+            aria-expanded={mobileMenu}
+          >
+            {mobileMenu ? "✕" : "☰"}
+          </button>
+
           {me ? (
             <button className="btn btn-sm" onClick={signOut}>sign out</button>
           ) : (
             <button className="btn btn-ink btn-sm" onClick={openConsole}>Sign in</button>
           )}
         </div>
+        {mobileMenu && (
+          <nav className="mobile-drawer" aria-label="Mobile navigation">
+            <button className={`mobile-link ${view === "landing" ? "active" : ""}`} onClick={() => navigate("landing")}>Overview</button>
+            <button className={`mobile-link ${view === "sim" ? "active" : ""}`} onClick={() => navigate("sim")}>Live Simulator</button>
+            <button className={`mobile-link ${view === "eval" ? "active" : ""}`} onClick={() => navigate("eval")}>Evaluation Lab</button>
+            <button className={`mobile-link ${view === "arch" ? "active" : ""}`} onClick={() => navigate("arch")}>Architecture</button>
+            <button className={`mobile-link ${view === "safety" ? "active" : ""}`} onClick={() => navigate("safety")}>Safety &amp; PII</button>
+            <button className={`mobile-link ${view === "api" ? "active" : ""}`} onClick={() => navigate("api")}>API Docs</button>
+            <button className={`mobile-link ${view === "console" || view === "login" ? "active" : ""}`} onClick={openConsole}>Ops Console</button>
+          </nav>
+        )}
       </header>
 
       <main style={{ flex: 1 }}>
@@ -171,20 +255,28 @@ export default function App() {
           <Landing
             theme={theme}
             status={status}
-            onOpenSimulator={() => setView("sim")}
+            onOpenSimulator={() => navigate("sim")}
             onOpenConsole={openConsole}
-            onOpenEval={() => setView("eval")}
+            onOpenEval={() => navigate("eval")}
           />
         ) : view === "sim" ? (
           <Simulator onNotify={notify} />
         ) : view === "eval" ? (
           <EvalLab />
+        ) : view === "arch" ? (
+          <ArchPage />
+        ) : view === "safety" ? (
+          <SafetyPage />
+        ) : view === "api" ? (
+          <ApiDocsPage onNotify={notify} />
+        ) : view === "notfound" ? (
+          <NotFound onGoHome={() => navigate("landing")} />
         ) : view === "login" || !me ? (
           <Login
             onDone={() =>
               api("/me").then((u) => {
                 setMe(u);
-                setView("console");
+                navigate("console");
                 notify("Signed in");
               })
             }
@@ -193,24 +285,42 @@ export default function App() {
           <CaseView
             id={caseId}
             onBack={() => setCaseId(null)}
-            onAuthLost={() => { setMe(null); setView("login"); }}
+            onAuthLost={() => { setMe(null); navigate("login"); }}
             onNotify={notify}
           />
         ) : (
           <CaseList
             onOpen={setCaseId}
-            onAuthLost={() => { setMe(null); setView("login"); }}
+            onAuthLost={() => { setMe(null); navigate("login"); }}
             onNotify={notify}
           />
         )}
       </main>
 
       <footer className="footer">
-        <div className="wrap" style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
-          <span>Dellivery NDR Rescue · India AI Open Round 2 (Forward Deployed Engineer)</span>
-          <span className="mono">
-            {status ? `${status.interpreter} · ${status.worker_mode} worker` : "Postgres 16 · FastAPI · React 18"}
-          </span>
+        <div className="wrap footer-grid">
+          <div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
+              <LogoMark />
+              <strong style={{ color: "var(--ink)" }}>Dellivery · NDR Rescue</strong>
+            </div>
+            <p className="dim" style={{ margin: 0, maxWidth: 340 }}>
+              Multilingual COD delivery recovery with deterministic policy, PostgreSQL invariants, and verified TMS write-back.
+            </p>
+          </div>
+          <div className="footer-links">
+            <button onClick={() => navigate("landing")}>Overview</button>
+            <button onClick={() => navigate("sim")}>Simulator</button>
+            <button onClick={() => navigate("eval")}>Eval Lab</button>
+            <button onClick={() => navigate("arch")}>Architecture</button>
+            <button onClick={() => navigate("safety")}>Safety &amp; PII</button>
+            <button onClick={() => navigate("api")}>API Docs</button>
+            <button onClick={openConsole}>Ops Console</button>
+          </div>
+          <div className="mono" style={{ textAlign: "right", fontSize: 11.5 }}>
+            <div>{status ? `${status.interpreter} · ${status.worker_mode} worker` : "Postgres 16 · FastAPI · React 18"}</div>
+            <div className="dim" style={{ marginTop: 4 }}>India AI Open · Round 2 · FDE Build</div>
+          </div>
         </div>
       </footer>
 
@@ -218,10 +328,13 @@ export default function App() {
         <CommandPalette
           onClose={() => setPaletteOpen(false)}
           actions={[
-            { label: "Go to Overview & ROI Calculator", hint: "Home", run: () => setView("landing") },
-            { label: "Open Live WhatsApp Simulator", hint: "Try it", run: () => setView("sim") },
-            { label: "Open Evaluation Lab", hint: "Benchmarks", run: () => setView("eval") },
-            { label: "Open Ops Console", hint: "Cases", run: openConsole },
+            { label: "Overview & ROI Calculator", hint: "#/", run: () => navigate("landing") },
+            { label: "Live WhatsApp Simulator", hint: "#/simulator", run: () => navigate("sim") },
+            { label: "Evaluation Lab (Benchmarks)", hint: "#/eval", run: () => navigate("eval") },
+            { label: "Architecture & State Machine", hint: "#/architecture", run: () => navigate("arch") },
+            { label: "Safety, Consent & PII Masker", hint: "#/safety", run: () => navigate("safety") },
+            { label: "API Docs & cURL Reference", hint: "#/api", run: () => navigate("api") },
+            { label: "Ops Console (Cases)", hint: "#/console", run: openConsole },
             { label: `Switch to ${theme === "light" ? "Dark" : "Light"} Mode`, hint: "Theme", run: () => setTheme((t) => (t === "light" ? "dark" : "light")) },
           ]}
         />
