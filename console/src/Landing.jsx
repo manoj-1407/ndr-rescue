@@ -1,221 +1,282 @@
 import React, { useState } from "react";
 
-const PIPELINE = [
+const STAGES = [
   {
-    n: "01",
-    title: "NDR & Opt-Out Gate",
-    module: "app/service.py · app/outbound.py",
-    desc: "Every inbound turn locks the case row (`FOR UPDATE`). STOP requests are caught deterministically by rules BEFORE any model call, cancelling queued sends, withholding unreleased replies, and returning one localized acknowledgement.",
-    badge: "Zero bypass · row locked",
+    id: "01",
+    name: "Lock & Opt-Out",
+    file: "app/outbound.py · app/service.py",
+    badge: "FOR UPDATE lock",
+    text: "Every inbound turn acquires a row lock on the case first. STOP is detected deterministically before any model call: queued messages are cancelled, unreleased replies are withheld, and one localized acknowledgement is released once.",
   },
   {
-    n: "02",
-    title: "PII Masking Guard",
-    module: "app/pii.py · app/llm_input.py",
-    desc: "Phones, emails, customer names, existing addresses, and 5–7 digit pincodes are tokenised (`[PHONE_1]`, `[PIN_1]`) before text leaves the process. `assert_clean()` fails closed with `PIILeak` if any known PII remains.",
-    badge: "Legal compliant",
+    id: "02",
+    name: "PII Tokeniser",
+    file: "app/pii.py · app/llm_input.py",
+    badge: "Fail-closed guard",
+    text: "Phones, emails, names, existing addresses, and 5–7 digit pincodes are replaced with tokens before text leaves the process. assert_clean() raises PIILeak if any known identifier remains in the prompt.",
   },
   {
-    n: "03",
-    title: "Multilingual NLU",
-    module: "app/interpret.py · app/llm_anthropic.py",
-    desc: "Understands English, Hinglish (Roman script), Hindi (Devanagari), and Tamil. The LLM returns only intent, language, confidence, and character spans via forced tool-use; deterministic rules act as instant fallback.",
+    id: "03",
+    name: "Multilingual NLU",
+    file: "app/interpret.py · app/llm_anthropic.py",
     badge: "EN · Hinglish · HI · TA",
+    text: "FallbackInterpreter runs the tool-use LLM client behind the PII guard and falls back to deterministic rules when no key is set or the API fails. The model never emits dates, TMS payloads, or customer-facing replies.",
   },
   {
-    n: "04",
-    title: "Pure Policy Engine",
-    module: "app/policy.py · app/dates.py",
-    desc: "Dates resolve in code (IST, today to +3 days, no Sundays, negation-safe). Fixed reply templates prevent hallucinated refunds or discounts. Every decision logs its exact rule trace for audit.",
-    badge: "Model reads · code decides",
+    id: "04",
+    name: "Policy & Dates",
+    file: "app/policy.py · app/dates.py",
+    badge: "Pure function",
+    text: "Dates resolve in IST (today to +3 days, no Sundays, negation-safe). Fixed reply templates prevent refund or discount promises. Every decision records its exact rule ID and check trace.",
   },
   {
-    n: "05",
-    title: "Confirm & Persist",
-    module: "migrations/0007_intent_guard.sql",
-    desc: "No TMS write ever leaves without an explicit customer YES (including RTO). Confirmation creates an `intents` row whose UUID is the permanent `Idempotency-Key`, guarded by a partial unique index.",
-    badge: "1 open intent / case",
+    id: "05",
+    name: "Intent Guard",
+    file: "migrations/0007_intent_guard.sql",
+    badge: "DB trigger enforced",
+    text: "No TMS write happens before explicit customer confirmation (including RTO). Confirmation writes an immutable intent row whose UUID is the permanent Idempotency-Key. A partial unique index enforces 1 open intent per case.",
   },
   {
-    n: "06",
-    title: "Write & Read-Back",
-    module: "app/executor.py · app/tms_http.py",
-    desc: "Commits `sent` before HTTP call. Timeouts, 5xx, and 429 become `UNKNOWN`—never `REJECTED`. A write is marked `confirmed` ONLY after `GET /v1/shipments/{awb}` proves it landed.",
-    badge: "Zero duplicate runs",
+    id: "06",
+    name: "Write & Verify",
+    file: "app/executor.py · app/tms_http.py",
+    badge: "Read-back proof",
+    text: "Status 'sent' commits before HTTP POST. Timeouts, 5xx, and 429 become UNKNOWN—never REJECTED. Only a GET /v1/shipments/{awb} read-back returning PRESENT marks the rescue verified.",
   },
 ];
 
-export default function Landing({ status, onOpenSimulator, onOpenConsole }) {
-  const [step, setStep] = useState(0);
-  const active = PIPELINE[step];
+const LEDGER = [
+  { t: "00:00.1", label: "GET /v1/ndr?awb=DLVS9B…", pill: "badge-info", state: "NDR open" },
+  { t: "00:00.3", label: "PII guard masked 2 tokens", pill: "badge", state: "clean" },
+  { t: "00:00.4", label: "policy: R10_propose_reschedule", pill: "badge-accent", state: "confirming" },
+  { t: "00:04.1", label: "customer: \"haan\"", pill: "badge-info", state: "yes" },
+  { t: "00:04.2", label: "POST /reattempt + Idempotency-Key", pill: "badge-warn", state: "sent" },
+  { t: "00:04.5", label: "read-back PRESENT · confirmed", pill: "badge-ok", state: "resolved" },
+];
+
+export default function Landing({ status, onOpenSimulator, onOpenConsole, onOpenEval }) {
+  const [stage, setStage] = useState(0);
+  const [orders, setOrders] = useState(100000);
+  const [ndrPct, setNdrPct] = useState(18);
+  const [rtoPct, setRtoPct] = useState(31);
+  const [rtoCost, setRtoCost] = useState(175);
+  const targetRto = Math.max(10, rtoPct - 7); // brief: 31% -> below 24%
+
+  const monthlyNdrs = Math.round((orders * ndrPct) / 100);
+  const rescuedShipments = Math.round((monthlyNdrs * (rtoPct - targetRto)) / 100);
+  const monthlySavedInr = rescuedShipments * rtoCost;
+  const savedLakhs = (monthlySavedInr / 100000).toFixed(2);
+  const active = STAGES[stage];
 
   return (
-    <div className="container">
+    <div className="wrap">
+      {/* HERO */}
       <section className="hero">
         <div>
-          <span className="eyebrow">
-            <span className="live-dot" style={{ width: 6, height: 6 }} />
-            India AI Open · Forward Deployed Engineer
-          </span>
+          <div className="hero-kicker">
+            <span>●</span> India AI Open · Round 2 · Forward Deployed Engineer
+          </div>
           <h1>
-            Save failed COD deliveries{" "}
-            <span className="gradient-text">before they become ₹200 RTOs.</span>
+            Recover failed COD orders{" "}
+            <span className="serif">before</span> they become RTOs.
           </h1>
-          <p className="hero-desc">
-            A production-hardened NDR rescue agent built on one rule:{" "}
-            <strong>the model reads, code decides.</strong> Multilingual WhatsApp-style
-            conversations, deterministic safety policies, idempotent TMS write-back with
-            read-back proof, and a real-time Ops Console.
+          <p className="hero-sub">
+            Dellivery loses ₹150–₹200 every time a failed cash-on-delivery shipment returns to
+            origin. NDR Rescue pairs multilingual WhatsApp conversations with deterministic policy,
+            PostgreSQL-enforced idempotency, and verified TMS read-back.
           </p>
-          <div className="hero-cta">
-            <button className="btn btn-primary" onClick={onOpenSimulator}>
-              Try Live WhatsApp Simulator →
+          <div className="hero-actions">
+            <button className="btn btn-ink btn-lg" onClick={onOpenSimulator}>
+              Open Live WhatsApp Simulator →
             </button>
-            <button className="btn" onClick={onOpenConsole}>
-              Open Ops Console
+            <button className="btn btn-lg" onClick={onOpenConsole}>
+              Ops Console
+            </button>
+            <button className="btn btn-lg" onClick={onOpenEval}>
+              Eval Benchmarks
             </button>
           </div>
         </div>
 
-        <div className="hero-visual" aria-hidden="true">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
-            <span className="mono" style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-              LIVE RESCUE PIPELINE
-            </span>
-            <span className="pill pill-resolved">
-              {status ? `${status.interpreter}` : "connecting"}
+        <div className="ledger-card">
+          <div className="ledger-head">
+            <span className="ledger-dots"><i /><i /><i /></span>
+            <span>execution trace · immutable ledger</span>
+            <span style={{ color: "var(--ok)" }}>
+              {status ? status.interpreter : "live"}
             </span>
           </div>
-          <svg className="route-svg" viewBox="0 0 420 260" fill="none">
-            <defs>
-              <linearGradient id="flowG" x1="0" y1="0" x2="420" y2="260" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stopColor="#10b981" />
-                <stop offset="50%" stopColor="#06b6d4" />
-                <stop offset="100%" stopColor="#6366f1" />
-              </linearGradient>
-            </defs>
-            {/* subtle grid */}
-            {[50, 100, 150, 200].map((y) => (
-              <line key={y} x1="0" y1={y} x2="420" y2={y} stroke="currentColor" strokeOpacity="0.06" />
+          <div className="ledger-body">
+            {LEDGER.map((row) => (
+              <div key={row.t} className="ledger-row">
+                <span className="ledger-step">{row.t}</span>
+                <span className="mono" style={{ fontSize: 11.5 }}>{row.label}</span>
+                <span className={`badge ${row.pill}`}>{row.state}</span>
+              </div>
             ))}
-            {/* route paths */}
-            <path d="M55 70 C 145 70, 145 130, 210 130 C 275 130, 275 68, 365 68" stroke="url(#flowG)" strokeWidth="3" className="dash-flow" />
-            <path d="M55 190 C 145 190, 145 130, 210 130 C 275 130, 275 192, 365 192" stroke="#6366f1" strokeWidth="2" strokeOpacity="0.45" className="dash-flow" />
-            {/* nodes */}
-            <g>
-              <rect x="18" y="42" width="110" height="56" rx="12" fill="rgba(56,189,248,0.12)" stroke="#38bdf8" strokeOpacity="0.5" />
-              <text x="73" y="66" textAnchor="middle" fill="currentColor" fontSize="11" fontWeight="700">NDR Event</text>
-              <text x="73" y="83" textAnchor="middle" fill="#94a3b8" fontSize="9.5" fontFamily="JetBrains Mono">18% COD fails</text>
-            </g>
-            <g>
-              <rect x="18" y="162" width="110" height="56" rx="12" fill="rgba(244,63,94,0.12)" stroke="#f43f5e" strokeOpacity="0.5" />
-              <text x="73" y="186" textAnchor="middle" fill="currentColor" fontSize="11" fontWeight="700">STOP Guard</text>
-              <text x="73" y="203" textAnchor="middle" fill="#94a3b8" fontSize="9.5" fontFamily="JetBrains Mono">FOR UPDATE lock</text>
-            </g>
-            <g>
-              <rect x="155" y="96" width="110" height="68" rx="14" fill="rgba(16,185,129,0.15)" stroke="#10b981" strokeWidth="1.5" />
-              <text x="210" y="124" textAnchor="middle" fill="currentColor" fontSize="11.5" fontWeight="700">Policy Core</text>
-              <text x="210" y="141" textAnchor="middle" fill="#10b981" fontSize="9.5" fontFamily="JetBrains Mono">PII masked</text>
-              <text x="210" y="153" textAnchor="middle" fill="#94a3b8" fontSize="8.5" fontFamily="JetBrains Mono">4 langs · IST</text>
-            </g>
-            <g>
-              <rect x="292" y="40" width="110" height="56" rx="12" fill="rgba(16,185,129,0.14)" stroke="#10b981" strokeOpacity="0.6" />
-              <text x="347" y="64" textAnchor="middle" fill="currentColor" fontSize="11" fontWeight="700">TMS Verified</text>
-              <text x="347" y="81" textAnchor="middle" fill="#10b981" fontSize="9.5" fontFamily="JetBrains Mono">read-back OK</text>
-            </g>
-            <g>
-              <rect x="292" y="164" width="110" height="56" rx="12" fill="rgba(245,158,11,0.12)" stroke="#f59e0b" strokeOpacity="0.5" />
-              <text x="347" y="188" textAnchor="middle" fill="currentColor" fontSize="11" fontWeight="700">Ops Review</text>
-              <text x="347" y="205" textAnchor="middle" fill="#94a3b8" fontSize="9.5" fontFamily="JetBrains Mono">human takeover</text>
-            </g>
-          </svg>
+          </div>
         </div>
       </section>
 
-      <section className="kpi-strip">
-        <div className="card kpi-item">
-          <b style={{ color: "var(--emerald)" }}>4</b>
-          <span>Languages (EN, Hinglish, Hindi, Tamil)</span>
+      {/* STATS */}
+      <section className="stats-bar">
+        <div className="stat-cell">
+          <b className="tnum">688</b>
+          <span>Automated tests on Postgres 16 (CI green)</span>
         </div>
-        <div className="card kpi-item">
-          <b style={{ color: "var(--cyan)" }}>0</b>
-          <span>Duplicate TMS writes (DB-enforced)</span>
+        <div className="stat-cell">
+          <b className="tnum" style={{ color: "var(--ok)" }}>0</b>
+          <span>Duplicate TMS writes or writes before yes</span>
         </div>
-        <div className="card kpi-item">
-          <b style={{ color: "#818cf8" }}>688</b>
-          <span>Automated tests on Postgres 16</span>
+        <div className="stat-cell">
+          <b className="tnum">4</b>
+          <span>Languages: EN, Hinglish, Hindi, Tamil</span>
         </div>
-        <div className="card kpi-item">
-          <b style={{ color: "var(--amber)" }}>30/min</b>
+        <div className="stat-cell">
+          <b className="tnum" style={{ color: "var(--accent)" }}>30/m</b>
           <span>Per-tenant rate limit + 5xx retry</span>
         </div>
       </section>
 
-      <section style={{ marginBottom: 16 }}>
-        <div className="section-head">
-          <h2>How one message flows</h2>
-          <p>Click any stage to inspect the exact module and guarantee.</p>
-        </div>
-        <div className="pipeline-steps">
-          {PIPELINE.map((p, idx) => (
-            <button
-              key={p.n}
-              className={`step-tab ${idx === step ? "active" : ""}`}
-              onClick={() => setStep(idx)}
-            >
-              <span className="step-num">STAGE {p.n}</span>
-              <span className="step-title">{p.title}</span>
-            </button>
-          ))}
-        </div>
-        <div className="card step-detail">
+      {/* INTERACTIVE ROI CALCULATOR */}
+      <section className="band">
+        <div className="band-head">
           <div>
-            <h3>{active.title}</h3>
-            <p>{active.desc}</p>
+            <h2>Pilot ROI &amp; Unit Economics</h2>
+            <p>
+              Modelled from the Dellivery brief (18% first-attempt COD NDR, 31% → &lt;24% RTO target,
+              ₹150–₹200 per RTO, &lt;₹10/rescue target for finance sign-off).
+            </p>
           </div>
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 8 }}>
-            <span className="pill pill-resolved">{active.badge}</span>
-            <code className="mono" style={{ fontSize: 12, color: "var(--text-muted)" }}>{active.module}</code>
+        </div>
+        <div className="roi-grid">
+          <div className="panel panel-pad">
+            <div className="slider-row">
+              <div className="slider-label">
+                <span>Monthly COD Shipments</span>
+                <strong>{orders.toLocaleString("en-IN")}</strong>
+              </div>
+              <input className="range" type="range" min="10000" max="500000" step="10000" value={orders} onChange={(e) => setOrders(Number(e.target.value))} />
+            </div>
+            <div className="slider-row">
+              <div className="slider-label">
+                <span>First-Attempt NDR Rate</span>
+                <strong>{ndrPct}%</strong>
+              </div>
+              <input className="range" type="range" min="8" max="30" value={ndrPct} onChange={(e) => setNdrPct(Number(e.target.value))} />
+            </div>
+            <div className="slider-row">
+              <div className="slider-label">
+                <span>Current RTO Rate on NDRs</span>
+                <strong>{rtoPct}%</strong>
+              </div>
+              <input className="range" type="range" min="18" max="45" value={rtoPct} onChange={(e) => setRtoPct(Number(e.target.value))} />
+            </div>
+            <div className="slider-row">
+              <div className="slider-label">
+                <span>Freight Cost per RTO</span>
+                <strong>₹{rtoCost}</strong>
+              </div>
+              <input className="range" type="range" min="120" max="260" step="5" value={rtoCost} onChange={(e) => setRtoCost(Number(e.target.value))} />
+            </div>
+          </div>
+
+          <div className="roi-output">
+            <div>
+              <span className="mono" style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.08em", opacity: 0.7 }}>
+                Projected Monthly Freight Saved (7-pt RTO drop)
+              </span>
+              <div className="roi-big tnum">₹{savedLakhs} L</div>
+              <div style={{ fontSize: 13, opacity: 0.78 }}>
+                ₹{monthlySavedInr.toLocaleString("en-IN")} saved across {rescuedShipments.toLocaleString("en-IN")} rescued shipments per month.
+              </div>
+            </div>
+            <div className="roi-metrics">
+              <div>
+                <b>{monthlyNdrs.toLocaleString("en-IN")}</b>
+                <span>Monthly NDR events</span>
+              </div>
+              <div>
+                <b>{rtoPct}% → {targetRto}%</b>
+                <span>Target RTO shift</span>
+              </div>
+            </div>
           </div>
         </div>
       </section>
 
-      <section className="bento">
-        <div className="card bento-card wide">
-          <div className="bento-icon" style={{ background: "var(--emerald-soft)", color: "var(--emerald)" }}>⛨</div>
-          <h3>Database-enforced audit &amp; idempotency</h3>
-          <p>
-            PostgreSQL triggers reject <code>UPDATE</code>/<code>DELETE</code>/<code>TRUNCATE</code> on{" "}
-            <code>events</code> and lock intent payloads once sent. A partial unique index allows at most
-            one open write per shipment across all workers, eliminating double courier runs even when the
-            TMS drops responses mid-flight.
-          </p>
+      {/* ARCHITECTURE */}
+      <section className="band">
+        <div className="band-head">
+          <div>
+            <h2>The model reads, code decides.</h2>
+            <p>Select any stage to inspect the module, concurrency rule, and failure guarantee.</p>
+          </div>
         </div>
-        <div className="card bento-card">
-          <div className="bento-icon" style={{ background: "var(--indigo-soft)", color: "#818cf8" }}>⚿</div>
-          <h3>AES-256-GCM Vault</h3>
-          <p>
-            Tenant TMS keys are encrypted with fresh 96-bit nonces and <code>tenant:&#123;id&#125;</code>{" "}
-            AAD, indexed via HMAC-SHA256, and masked across logs and exceptions.
-          </p>
+        <div className="arch-tabs">
+          {STAGES.map((s, i) => (
+            <button key={s.id} className={`arch-tab ${i === stage ? "active" : ""}`} onClick={() => setStage(i)}>
+              <small>STAGE {s.id}</small>
+              <strong>{s.name}</strong>
+            </button>
+          ))}
         </div>
-        <div className="card bento-card">
-          <div className="bento-icon" style={{ background: "var(--rose-soft)", color: "var(--rose)" }}>⊘</div>
-          <h3>Single Release Door</h3>
-          <p>
-            Customer text is visible solely via <code>outbound.release()</code>, which re-checks{" "}
-            <code>opted_out</code> under the case row lock. Race-tested across 40 concurrent rounds.
-          </p>
+        <div className="panel panel-pad" style={{ display: "flex", justifyContent: "space-between", gap: 24, flexWrap: "wrap", alignItems: "flex-start" }}>
+          <div style={{ maxWidth: 680 }}>
+            <h3 style={{ fontSize: 19, marginBottom: 6 }}>{active.name}</h3>
+            <p style={{ margin: 0, color: "var(--ink-2)" }}>{active.text}</p>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 8 }}>
+            <span className="badge badge-ok">{active.badge}</span>
+            <code className="mono" style={{ fontSize: 11.5, color: "var(--ink-3)" }}>{active.file}</code>
+          </div>
         </div>
-        <div className="card bento-card wide">
-          <div className="bento-icon" style={{ background: "var(--amber-soft)", color: "var(--amber)" }}>◔</div>
-          <h3>Honest Evaluation Harness</h3>
-          <p>
-            Replays conversations through the real service on Postgres. Current rule-interpreter runs:
-            <strong> 100%</strong> on 300 gold (dev), <strong>90.6%</strong> on 53 paraphrases (dev),
-            <strong> 83.3%</strong> on Frozen 1 (54), and <strong>85.7% with 0 wrong writes</strong> on
-            Frozen 2 (42). Verified rescues never mix RTO or manual operator resolutions.
-          </p>
+      </section>
+
+      {/* ENGINEERING BENTO */}
+      <section className="band" style={{ borderBottom: "none" }}>
+        <div className="band-head">
+          <div>
+            <h2>Built for flaky networks and legal audits.</h2>
+            <p>Real guarantees enforced in PostgreSQL, not just prompt instructions.</p>
+          </div>
+        </div>
+        <div className="bento">
+          <div className="panel bento-box span2">
+            <span className="bento-kicker">Database Invariants · migrations/0001–0009</span>
+            <h3>Append-only audit log &amp; immutable write intents</h3>
+            <p>
+              Triggers reject <code>UPDATE</code>, <code>DELETE</code>, and <code>TRUNCATE</code> on{" "}
+              <code>events</code>, lock intent payloads once sent, and require{" "}
+              <code>confirmed_via</code> (<code>readback</code> vs <code>operator</code>). A partial
+              unique index guarantees at most one open TMS write per shipment across all workers.
+            </p>
+          </div>
+          <div className="panel bento-box">
+            <span className="bento-kicker">Security · app/crypto.py</span>
+            <h3>AES-256-GCM Credential Vault</h3>
+            <p>
+              Tenant API keys are encrypted with fresh 96-bit nonces and <code>tenant:&#123;id&#125;</code>{" "}
+              AAD, indexed via HMAC-SHA256, and masked in repr/logs.
+            </p>
+          </div>
+          <div className="panel bento-box">
+            <span className="bento-kicker">Compliance · app/outbound.py</span>
+            <h3>Single Release Door</h3>
+            <p>
+              Every outbound message passes through <code>outbound.release()</code> under a row lock,
+              withholding pending text immediately after STOP commits.
+            </p>
+          </div>
+          <div className="panel bento-box span2">
+            <span className="bento-kicker">Evaluation · app/evalharness.py</span>
+            <h3>Honest, non-inflated metrics</h3>
+            <p>
+              Verified rescues never count RTO confirmations or manual operator resolutions.
+              Development sets and frozen sets are reported separately, and model cost stays{" "}
+              <code>null</code> until measured with a live Anthropic key.
+            </p>
+          </div>
         </div>
       </section>
     </div>

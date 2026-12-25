@@ -10,6 +10,7 @@ WORKDIR /srv
 COPY pyproject.toml ./
 COPY app ./app
 COPY migrations ./migrations
+COPY eval ./eval
 RUN pip install --no-cache-dir .
 COPY --from=console /c/dist ./console/dist
 ENV PYTHONUNBUFFERED=1

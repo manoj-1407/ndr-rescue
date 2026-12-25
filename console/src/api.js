@@ -30,6 +30,12 @@ export async function fetchPublicStatus() {
   return res.json();
 }
 
+export async function fetchEvalSummary() {
+  const res = await fetch("/api/eval-summary");
+  if (!res.ok) throw new Error("eval summary unavailable");
+  return res.json();
+}
+
 export async function evalStart(awb, tmsApiKey) {
   const t0 = performance.now();
   const res = await fetch("/api/eval/conversations", {

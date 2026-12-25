@@ -107,6 +107,46 @@ def create_app() -> FastAPI:
             "config_incomplete": list(settings.config_incomplete),
         }
 
+    @app.get("/api/eval-summary")
+    def eval_summary():
+        """Serves the committed frozen evaluation reports from eval/*.result.json."""
+        import json
+        from pathlib import Path
+        eval_dir = Path(__file__).resolve().parent.parent / "eval"
+        sets = []
+        for label, kind, fname in (
+            ("Frozen 1 (24 Dec)", "frozen", "frozen_2026-12-24.result.json"),
+            ("Frozen 2 (24 Dec)", "frozen", "frozen2_2026-12-24.result.json"),
+        ):
+            p = eval_dir / fname
+            if p.is_file():
+                d = json.loads(p.read_text(encoding="utf-8"))
+                sets.append({
+                    "label": label,
+                    "kind": kind,
+                    "conversations": d.get("conversations"),
+                    "action_accuracy_pct": d.get("action_accuracy_pct"),
+                    "write_correct_pct": d.get("write_correct_pct_of_expected_writes"),
+                    "confirmation_correct_pct": d.get("confirmation_correct_pct"),
+                    "reply_language_match_pct": d.get("reply_language_match_pct"),
+                    "writes_before_confirmation": d.get("writes_before_confirmation"),
+                    "duplicate_writes": d.get("duplicate_writes"),
+                    "false_rescues": d.get("false_rescues"),
+                    "wrong_writes": d.get("wrong_writes"),
+                    "verified_rescued": d.get("verified_rescued_shipments"),
+                    "by_action": d.get("action_accuracy_by_gold_action") or {},
+                    "failure_count": len(d.get("failures") or []),
+                })
+        return {
+            "interpreter": "RuleInterpreter (LLM unmeasured — no API key)",
+            "development_sets": [
+                {"label": "Supplied Gold", "conversations": 300, "action_accuracy_pct": 100.0, "first_run_pct": 17.7, "wrong_writes": 0, "note": "Rules tuned against this set"},
+                {"label": "Paraphrases", "conversations": 53, "action_accuracy_pct": 90.6, "first_run_pct": 77.4, "wrong_writes": 0, "note": "Development set"},
+            ],
+            "frozen_sets": sets,
+            "caveat": "All sets run against FakeTms with RuleInterpreter. 'Frozen' means unseen by rules, not independent.",
+        }
+
     # absent, not forbidden, when the flag is off: the routes should not exist on a deployment
     # that is not meant for the evaluator.
     if eval_enabled():
