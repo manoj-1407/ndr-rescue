@@ -1,4 +1,6 @@
 import React, { useState } from "react";
+import RouteCanvas from "./RouteCanvas.jsx";
+import TiltCard from "./TiltCard.jsx";
 
 const STAGES = [
   {
@@ -45,32 +47,39 @@ const STAGES = [
   },
 ];
 
-const LEDGER = [
-  { t: "00:00.1", label: "GET /v1/ndr?awb=DLVS9B…", pill: "badge-info", state: "NDR open" },
-  { t: "00:00.3", label: "PII guard masked 2 tokens", pill: "badge", state: "clean" },
-  { t: "00:00.4", label: "policy: R10_propose_reschedule", pill: "badge-accent", state: "confirming" },
-  { t: "00:04.1", label: "customer: \"haan\"", pill: "badge-info", state: "yes" },
-  { t: "00:04.2", label: "POST /reattempt + Idempotency-Key", pill: "badge-warn", state: "sent" },
-  { t: "00:04.5", label: "read-back PRESENT · confirmed", pill: "badge-ok", state: "resolved" },
+const STORY_BEFORE = [
+  { n: "T+0h", title: "Spreadsheet export", desc: "Failed COD attempts land in a CSV queue worked by 40 agents in Gurugram." },
+  { n: "T+6h", title: "Manual phone call", desc: "Only ~35% answer. Language barriers in Hinglish/Hindi/Tamil stall resolution." },
+  { n: "T+9h", title: "Blind TMS retry", desc: "A dropped HTTP response triggers a retry without Idempotency-Key → duplicate courier run." },
+  { n: "Outcome", title: "31% RTO · ₹175 lost", desc: "Shipment returns to origin before anyone confirms a slot or corrected pincode." },
 ];
 
-export default function Landing({ status, onOpenSimulator, onOpenConsole, onOpenEval }) {
+const STORY_AFTER = [
+  { n: "T+1m", title: "Localized outreach", desc: "Agent opens chat in customer's language with deterministic PII masking." },
+  { n: "T+3m", title: "Policy + confirm", desc: "Code resolves IST slot/address, checks pincode serviceability, asks explicit YES." },
+  { n: "T+3m 1s", title: "Idempotent write", desc: "Commits sent + Idempotency-Key. Reads back GET /v1/shipments/{awb} to verify PRESENT." },
+  { n: "Outcome", title: "<24% RTO · 0 dupes", desc: "Rescued shipment lands on next run. Ambiguous writes route safely to Ops Console." },
+];
+
+export default function Landing({ theme = "light", status, onOpenSimulator, onOpenConsole, onOpenEval }) {
   const [stage, setStage] = useState(0);
+  const [storyMode, setStoryMode] = useState("after");
   const [orders, setOrders] = useState(100000);
   const [ndrPct, setNdrPct] = useState(18);
   const [rtoPct, setRtoPct] = useState(31);
   const [rtoCost, setRtoCost] = useState(175);
-  const targetRto = Math.max(10, rtoPct - 7); // brief: 31% -> below 24%
+  const targetRto = Math.max(10, rtoPct - 7);
 
   const monthlyNdrs = Math.round((orders * ndrPct) / 100);
   const rescuedShipments = Math.round((monthlyNdrs * (rtoPct - targetRto)) / 100);
   const monthlySavedInr = rescuedShipments * rtoCost;
   const savedLakhs = (monthlySavedInr / 100000).toFixed(2);
   const active = STAGES[stage];
+  const story = storyMode === "after" ? STORY_AFTER : STORY_BEFORE;
 
   return (
     <div className="wrap">
-      {/* HERO */}
+      {/* HERO with Live Physics Canvas */}
       <section className="hero">
         <div>
           <div className="hero-kicker">
@@ -82,8 +91,8 @@ export default function Landing({ status, onOpenSimulator, onOpenConsole, onOpen
           </h1>
           <p className="hero-sub">
             Dellivery loses ₹150–₹200 every time a failed cash-on-delivery shipment returns to
-            origin. NDR Rescue pairs multilingual WhatsApp conversations with deterministic policy,
-            PostgreSQL-enforced idempotency, and verified TMS read-back.
+            origin. Move your cursor across the live network to interact with active rescues—powered
+            by deterministic policy, PostgreSQL triggers, and verified TMS read-back.
           </p>
           <div className="hero-actions">
             <button className="btn btn-ink btn-lg" onClick={onOpenSimulator}>
@@ -98,22 +107,11 @@ export default function Landing({ status, onOpenSimulator, onOpenConsole, onOpen
           </div>
         </div>
 
-        <div className="ledger-card">
-          <div className="ledger-head">
-            <span className="ledger-dots"><i /><i /><i /></span>
-            <span>execution trace · immutable ledger</span>
-            <span style={{ color: "var(--ok)" }}>
-              {status ? status.interpreter : "live"}
-            </span>
-          </div>
-          <div className="ledger-body">
-            {LEDGER.map((row) => (
-              <div key={row.t} className="ledger-row">
-                <span className="ledger-step">{row.t}</span>
-                <span className="mono" style={{ fontSize: 11.5 }}>{row.label}</span>
-                <span className={`badge ${row.pill}`}>{row.state}</span>
-              </div>
-            ))}
+        <div className="route-canvas-wrap">
+          <RouteCanvas theme={theme} />
+          <div className="canvas-hud">
+            <span><strong style={{ color: "var(--ok)" }}>●</strong> Verified Rescue &nbsp; <strong style={{ color: "var(--accent)" }}>●</strong> Active NDR</span>
+            <span>{status ? `${status.interpreter} · ${status.worker_mode}` : "move cursor to repel hubs"}</span>
           </div>
         </div>
       </section>
@@ -135,6 +133,33 @@ export default function Landing({ status, onOpenSimulator, onOpenConsole, onOpen
         <div className="stat-cell">
           <b className="tnum" style={{ color: "var(--accent)" }}>30/m</b>
           <span>Per-tenant rate limit + 5xx retry</span>
+        </div>
+      </section>
+
+      {/* STORYTELLING: BEFORE VS AFTER */}
+      <section className="band">
+        <div className="band-head">
+          <div>
+            <h2>One failed shipment, two outcomes.</h2>
+            <p>Toggle between the manual Gurugram desk and the automated rescue pipeline.</p>
+          </div>
+          <div className="story-switch" role="tablist">
+            <button className={`story-btn ${storyMode === "before" ? "active" : ""}`} onClick={() => setStoryMode("before")}>
+              Before (Manual)
+            </button>
+            <button className={`story-btn ${storyMode === "after" ? "active" : ""}`} onClick={() => setStoryMode("after")}>
+              After (NDR Rescue)
+            </button>
+          </div>
+        </div>
+        <div className="story-grid">
+          {story.map((s) => (
+            <TiltCard key={s.n} className="story-step">
+              <span className="num">{s.n}</span>
+              <h4>{s.title}</h4>
+              <p>{s.desc}</p>
+            </TiltCard>
+          ))}
         </div>
       </section>
 
@@ -221,7 +246,7 @@ export default function Landing({ status, onOpenSimulator, onOpenConsole, onOpen
             </button>
           ))}
         </div>
-        <div className="panel panel-pad" style={{ display: "flex", justifyContent: "space-between", gap: 24, flexWrap: "wrap", alignItems: "flex-start" }}>
+        <TiltCard className="panel-pad" style={{ display: "flex", justifyContent: "space-between", gap: 24, flexWrap: "wrap", alignItems: "flex-start" }}>
           <div style={{ maxWidth: 680 }}>
             <h3 style={{ fontSize: 19, marginBottom: 6 }}>{active.name}</h3>
             <p style={{ margin: 0, color: "var(--ink-2)" }}>{active.text}</p>
@@ -230,7 +255,7 @@ export default function Landing({ status, onOpenSimulator, onOpenConsole, onOpen
             <span className="badge badge-ok">{active.badge}</span>
             <code className="mono" style={{ fontSize: 11.5, color: "var(--ink-3)" }}>{active.file}</code>
           </div>
-        </div>
+        </TiltCard>
       </section>
 
       {/* ENGINEERING BENTO */}
@@ -242,7 +267,7 @@ export default function Landing({ status, onOpenSimulator, onOpenConsole, onOpen
           </div>
         </div>
         <div className="bento">
-          <div className="panel bento-box span2">
+          <TiltCard className="bento-box span2">
             <span className="bento-kicker">Database Invariants · migrations/0001–0009</span>
             <h3>Append-only audit log &amp; immutable write intents</h3>
             <p>
@@ -251,24 +276,24 @@ export default function Landing({ status, onOpenSimulator, onOpenConsole, onOpen
               <code>confirmed_via</code> (<code>readback</code> vs <code>operator</code>). A partial
               unique index guarantees at most one open TMS write per shipment across all workers.
             </p>
-          </div>
-          <div className="panel bento-box">
+          </TiltCard>
+          <TiltCard className="bento-box">
             <span className="bento-kicker">Security · app/crypto.py</span>
             <h3>AES-256-GCM Credential Vault</h3>
             <p>
               Tenant API keys are encrypted with fresh 96-bit nonces and <code>tenant:&#123;id&#125;</code>{" "}
               AAD, indexed via HMAC-SHA256, and masked in repr/logs.
             </p>
-          </div>
-          <div className="panel bento-box">
+          </TiltCard>
+          <TiltCard className="bento-box">
             <span className="bento-kicker">Compliance · app/outbound.py</span>
             <h3>Single Release Door</h3>
             <p>
               Every outbound message passes through <code>outbound.release()</code> under a row lock,
               withholding pending text immediately after STOP commits.
             </p>
-          </div>
-          <div className="panel bento-box span2">
+          </TiltCard>
+          <TiltCard className="bento-box span2">
             <span className="bento-kicker">Evaluation · app/evalharness.py</span>
             <h3>Honest, non-inflated metrics</h3>
             <p>
@@ -276,7 +301,7 @@ export default function Landing({ status, onOpenSimulator, onOpenConsole, onOpen
               Development sets and frozen sets are reported separately, and model cost stays{" "}
               <code>null</code> until measured with a live Anthropic key.
             </p>
-          </div>
+          </TiltCard>
         </div>
       </section>
     </div>

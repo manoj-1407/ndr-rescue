@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { api, ApiError, fetchPublicStatus } from "./api.js";
+import CustomCursor from "./CustomCursor.jsx";
 import EvalLab from "./EvalLab.jsx";
 import Landing from "./Landing.jsx";
 import Simulator from "./Simulator.jsx";
@@ -52,6 +53,16 @@ export default function App() {
   const [status, setStatus] = useState(null);
   const [toast, setToast] = useState(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [scrollPct, setScrollPct] = useState(0);
+
+  useEffect(() => {
+    const onScroll = () => {
+      const h = document.documentElement.scrollHeight - window.innerHeight;
+      setScrollPct(h > 0 ? Math.min(100, (window.scrollY / h) * 100) : 0);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -102,6 +113,8 @@ export default function App() {
 
   return (
     <div className="shell">
+      <div className="scroll-progress" style={{ width: `${scrollPct}%` }} aria-hidden="true" />
+      <CustomCursor />
       <header className="nav">
         <div className="nav-inner">
           <button className="brand" onClick={() => { setCaseId(null); setView(me ? "console" : "landing"); }}>
@@ -156,6 +169,7 @@ export default function App() {
           </div>
         ) : view === "landing" ? (
           <Landing
+            theme={theme}
             status={status}
             onOpenSimulator={() => setView("sim")}
             onOpenConsole={openConsole}
