@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from typing import Callable
 
-from . import config, dates, eventlog, outbound, policy, repo, replies
+from . import brands, config, dates, eventlog, outbound, policy, repo, replies
 from .crypto import Keyring, Secret, lookup_hash
 from .executor import Executor
 from .interpret import Interpreter, carry_address, detect_language
@@ -155,8 +155,13 @@ class Service:
 
     def _snapshot(self, conn, tenant, case_id, pincode_checks: dict[str, bool]) -> CaseSnapshot:
         s = repo.snapshot(conn, tenant, case_id)
+        info = repo.case_info(conn, tenant, case_id)
+        bc = brands.get_brand(conn, tenant, info.get("brand"))
         import dataclasses
-        return dataclasses.replace(s, pincode_checks=pincode_checks, **self.d.settings.case_limits())
+        overrides = {"pincode_checks": pincode_checks, **self.d.settings.case_limits()}
+        if bc is not None:
+            overrides["allowed_actions"] = bc.allowed_actions
+        return dataclasses.replace(s, **overrides)
 
     def _with_pincodes(self, conn, tenant, case_id, interp, text) -> dict[str, bool]:
         """ask the tms about the pincode the policy wants checked, until it stops asking. the tms is
@@ -242,6 +247,10 @@ class Service:
         if seen == "en" and len(text.split()) <= 2 and stored in replies.LANGS:
             seen = None
         lang = replies.pick_language(seen, stored)
+        info = repo.case_info(conn, tenant, case_id)
+        bc = brands.get_brand(conn, tenant, info.get("brand"))
+        if bc is not None and lang not in bc.languages:
+            lang = bc.languages[0]
         if seen and seen != stored:
             repo.set_language(conn, tenant, case_id, seen)
         return lang

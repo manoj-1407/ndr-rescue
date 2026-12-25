@@ -5,13 +5,16 @@ customer is never messaged), and a write outcome is settled through repo.settle_
 from __future__ import annotations
 
 import logging
+import os
 import uuid
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from . import db, metrics, ops_auth, outbound, repo
+from . import brands, crypto, db, metrics, ops_auth, outbound, poller, repo
 from .states import IllegalTransition, State
+from .tms_http import DEFAULT_BASE_URL, HttpTms
+from .tms_port import TmsUnavailable
 
 log = logging.getLogger("ops")
 router = APIRouter(prefix="/api/ops")
@@ -44,6 +47,13 @@ class Text(BaseModel):
 
 class Resolve(BaseModel):
     outcome: str = Field(pattern="^(confirmed|failed)$")
+
+
+class BrandConfigIn(BaseModel):
+    brand: str = Field(min_length=1, max_length=80)
+    tone: str = Field(default="friendly", pattern="^(friendly|formal|concise)$")
+    allowed_actions: list[str] = Field(default_factory=lambda: ["reattempt", "address_update", "prepaid", "rto"])
+    languages: list[str] = Field(default_factory=lambda: ["en", "hinglish", "hi", "ta"])
 
 
 def _case_id(raw: str) -> uuid.UUID:
@@ -192,3 +202,52 @@ def close_case(case_id: str, op=Depends(operator), conn=Depends(get_conn)):
         conn.rollback()
         raise HTTPException(409, "cannot close from this state")
     return {"state": "closed"}
+
+
+# ---- G2: per-brand configuration ----------------------------------------------------------------
+
+@router.get("/brands")
+def list_brands_view(op=Depends(operator), conn=Depends(get_conn)):
+    return {"brands": brands.list_brands(conn, op["tenant_id"])}
+
+
+@router.put("/brands")
+def upsert_brand_view(body: BrandConfigIn, op=Depends(operator), conn=Depends(get_conn)):
+    try:
+        saved = brands.upsert_brand(conn, op["tenant_id"], body.brand, body.tone, body.allowed_actions, body.languages)
+        conn.commit()
+    except ValueError as e:
+        conn.rollback()
+        raise HTTPException(422, str(e))
+    return saved
+
+
+@router.delete("/brands/{brand}")
+def delete_brand_view(brand: str, op=Depends(operator), conn=Depends(get_conn)):
+    ok = brands.delete_brand(conn, op["tenant_id"], brand)
+    conn.commit()
+    if not ok:
+        raise HTTPException(404, "unknown brand config")
+    return {"deleted": True}
+
+
+# ---- active paginated NDR feed poll -------------------------------------------------------------
+
+@router.post("/poll")
+def poll_ndr_view(max_pages: int = 1, per_page: int = 25, op=Depends(operator), conn=Depends(get_conn)):
+    t = op["tenant_id"]
+    max_pages = max(1, min(max_pages, 5))
+    per_page = max(1, min(per_page, 50))
+    try:
+        keyring = crypto.Keyring.from_env(os.environ)
+        key = repo.load_credential(conn, t, keyring)
+        conn.commit()
+    except (crypto.CryptoConfigError, repo.NoCredential):
+        raise HTTPException(503, "no tms credential stored for this tenant")
+    client = HttpTms(key, base_url=os.environ.get("TMS_BASE_URL") or DEFAULT_BASE_URL)
+    try:
+        return poller.poll_open_ndrs(conn, t, client, max_pages=max_pages, per_page=per_page)
+    except TmsUnavailable:
+        raise HTTPException(503, "tms unavailable")
+    finally:
+        client.close()

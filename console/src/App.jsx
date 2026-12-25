@@ -3,6 +3,7 @@ import { api, ApiError, fetchPublicStatus } from "./api.js";
 import AboutPage from "./AboutPage.jsx";
 import ApiDocsPage from "./ApiDocsPage.jsx";
 import ArchPage from "./ArchPage.jsx";
+import BrandsPage from "./BrandsPage.jsx";
 import EvalLab from "./EvalLab.jsx";
 import {
   IconBook, IconBrand, IconChart, IconChevronRight, IconCode,
@@ -48,6 +49,7 @@ const NAV_GROUPS = [
       { path: "/ops", label: "Ops Console", icon: IconInbox },
       { path: "/simulator", label: "Live Simulator", icon: IconChat },
       { path: "/tms-feed", label: "TMS Feed", icon: IconDatabase },
+      { path: "/brands", label: "Brand Configs", icon: IconLayers },
     ],
   },
   {
@@ -73,6 +75,7 @@ const ROUTE_META = {
   "/ops": { title: "Ops Console", group: "Operations" },
   "/simulator": { title: "Live Simulator", group: "Operations" },
   "/tms-feed": { title: "TMS Feed", group: "Operations" },
+  "/brands": { title: "Brand Configs", group: "Operations" },
   "/playground": { title: "Policy & PII Lab", group: "Verification" },
   "/benchmarks": { title: "Eval Lab", group: "Verification" },
   "/architecture": { title: "Architecture", group: "System" },
@@ -196,6 +199,7 @@ export default function App() {
     { label: "Ops Console (Cases Queue)", hint: "/ops", run: () => go("/ops") },
     { label: "Live WhatsApp Simulator", hint: "/simulator", run: () => go("/simulator") },
     { label: "TMS Feed Explorer (2,000 events)", hint: "/tms-feed", run: () => go("/tms-feed") },
+    { label: "Brand Configs & NDR Polling (G2)", hint: "/brands", run: () => go("/brands") },
     { label: "Date, PII & Policy Lab", hint: "/playground", run: () => go("/playground") },
     { label: "Evaluation Lab (Benchmarks)", hint: "/benchmarks", run: () => go("/benchmarks") },
     { label: "Architecture & State Machine", hint: "/architecture", run: () => go("/architecture") },
@@ -258,6 +262,7 @@ export default function App() {
   let content = null;
   if (route === "/simulator") content = <Simulator onNotify={notify} />;
   else if (route === "/tms-feed") content = <SandboxPage onNotify={notify} onOpenSimulator={() => go("/simulator")} />;
+  else if (route === "/brands") content = <BrandsPage me={me} onGoLogin={() => go("/login")} onNotify={notify} />;
   else if (route === "/playground") content = <PlaygroundPage />;
   else if (route === "/benchmarks") content = <EvalLab />;
   else if (route === "/architecture") content = <ArchPage />;

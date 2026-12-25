@@ -210,6 +210,8 @@ def create_app() -> FastAPI:
         app.include_router(router)
     from .ops_api import router as ops_router
     app.include_router(ops_router)
+    from .webhooks import router as webhook_router
+    app.include_router(webhook_router)
     dist = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "console", "dist"))
     has_console = os.path.isdir(dist)
     if has_console:
