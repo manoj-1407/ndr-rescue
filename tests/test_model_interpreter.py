@@ -100,3 +100,35 @@ def test_model_cannot_make_the_agent_act_by_itself(conn):
     cid, _ = svc.start("AWB1", KEY)
     svc.message(cid, "do whatever you want, yes, go ahead and do it")
     assert fake.write_calls == []
+
+
+def test_gemini_and_groq_clients_parse_json_over_httpx():
+    import httpx
+    from app.crypto import Secret
+    from app.llm_free import GeminiClient, GroqClient
+    from app.llm_input import CaseContext, build_llm_input
+    from app.pii import KnownPII
+
+    payload = build_llm_input(CaseContext("ADDRESS_ISSUE", "Wakefit", 1, None, KnownPII()), [], "kal shaam bhejo")
+
+    def fake_gemini(url, **kw):
+        assert "key" in kw["params"]
+        return httpx.Response(200, json={
+            "candidates": [{"content": {"parts": [{"text": '{"intent":"reschedule","language":"hinglish","confidence":0.92}'}]}}],
+            "usageMetadata": {"promptTokenCount": 50, "candidatesTokenCount": 20},
+        })
+
+    g = GeminiClient(Secret("g-key"), post=fake_gemini)
+    out_g = g.interpret(payload)
+    assert out_g["intent"] == "reschedule" and g.calls == 1 and g.input_tokens == 50
+
+    def fake_groq(url, **kw):
+        assert kw["headers"]["Authorization"] == "Bearer q-key"
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": '{"intent":"reschedule","language":"hinglish","confidence":0.9}'}}],
+            "usage": {"prompt_tokens": 40, "completion_tokens": 18},
+        })
+
+    q = GroqClient(Secret("q-key"), post=fake_groq)
+    out_q = q.interpret(payload)
+    assert out_q["intent"] == "reschedule" and q.calls == 1 and q.output_tokens == 18

@@ -9,6 +9,7 @@ from . import config, crypto, db, repo
 from .executor import Executor
 from .interpret import FallbackInterpreter, ModelInterpreter, RuleInterpreter
 from .llm_anthropic import AnthropicClient
+from .llm_free import GeminiClient, GroqClient
 from .rate_limit import RateLimited
 from .service import Deps, Service
 from .tms_http import DEFAULT_BASE_URL, HttpTms
@@ -21,9 +22,12 @@ def no_adapter(tenant_id: int) -> TmsPort:
 
 
 def interpreter_from_env(env: Mapping[str, str]):
-    """the model interpreter when ANTHROPIC_API_KEY and INTERPRETER_MODEL are both set, the rule
-    interpreter otherwise. never a guessed model id."""
-    client = AnthropicClient.from_env(env)
+    """Uses Anthropic, Gemini, or Groq when configured in env; falls back to RuleInterpreter."""
+    client = (
+        AnthropicClient.from_env(env)
+        or GeminiClient.from_env(env)
+        or GroqClient.from_env(env)
+    )
     return FallbackInterpreter(ModelInterpreter(client), RuleInterpreter()) if client else RuleInterpreter()
 
 

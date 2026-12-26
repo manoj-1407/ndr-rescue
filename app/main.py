@@ -100,7 +100,15 @@ def create_app() -> FastAPI:
         return {
             "ok": True,
             "eval_enabled": eval_enabled(),
-            "interpreter": "llm+rules" if (os.environ.get("ANTHROPIC_API_KEY") and os.environ.get("INTERPRETER_MODEL")) else "rules",
+            "interpreter": (
+                "llm+rules"
+                if (
+                    (os.environ.get("ANTHROPIC_API_KEY") and os.environ.get("INTERPRETER_MODEL"))
+                    or os.environ.get("GEMINI_API_KEY")
+                    or os.environ.get("GROQ_API_KEY")
+                )
+                else "rules"
+            ),
             "worker_mode": "in-process" if os.environ.get("IN_PROCESS_WORKER") == "1" else "external",
             "languages": ["en", "hinglish", "hi", "ta"],
             "config_incomplete": list(settings.config_incomplete),
