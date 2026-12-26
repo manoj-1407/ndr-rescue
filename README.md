@@ -1,10 +1,54 @@
 # ndr-rescue
 
 Dellivery NDR rescue (India AI Open round 2, forward deployed engineer, build). An agent that talks to customers
-about failed deliveries, asks before it changes anything, writes the change to the TMS, reads it back to confirm,
-and never messages someone who said stop.
+about failed cash-on-delivery (COD) shipments in English, Hinglish, Hindi, and Tamil, asks before it changes
+anything, writes the change to the TMS with an idempotency key, reads it back to prove it landed, and never
+messages someone who said `STOP`.
 
-## what works and what does not (24 dec)
+Live URL: https://ndr-rescue-mle6.onrender.com
+
+## how it works (in one diagram)
+
+```mermaid
+flowchart LR
+  TMS["Dellivery TMS Sandbox\n(30 req/min, flaky 5xx)"] -->|poll / webhook / eval| SVC["FastAPI Service\n(app/service.py)"]
+  SVC --> STOP{"STOP rule check\n(before any LLM)"}
+  STOP -->|yes| ACK["outbound.stop + release\n1 ack, never again"]
+  STOP -->|no| PII["PII Masker + Guard\n(app/pii.py, llm_input.py)"]
+  PII --> NLU["FallbackInterpreter\nGemini / Groq / Claude -> Rules"]
+  NLU --> POL["Pure Policy Engine\n(dates.py, policy.py)"]
+  POL --> TPL["Fixed Templates\n(EN / Hinglish / HI / TA)"]
+  POL -->|after customer YES| DB["PostgreSQL 16\n(intent UUID + trigger guard)"]
+  DB --> EXEC["Executor\nwrite + Idempotency-Key + read-back"]
+  EXEC --> TMS
+  DB --> OPS["Ops Console\n(/ops, /ops/cases/:id)"]
+```
+
+## guardrails (why random or adversarial questions stay safe)
+
+- **Off-topic / random questions** (`"what's the weather"`, `"who are you"`): classified as `off_topic` → fixed `redirect_to_delivery` template (`R6_off_topic`). Never answers off-topic chatter.
+- **Discount / refund / free-delivery probes**: classified as `discount_request` → fixed `no_discounts_offer_options` template (`R7_no_promise`). No LLM generates customer text, so a promise is impossible.
+- **Unclear / gibberish messages**: asks once (`clarify_generic`), then hands the case to a human operator on the second unclear turn (`R4_unclear_twice`).
+- **Abusive language**: closes politely (`close_abuse_offer_ops`, `R5_abuse_close`).
+- **STOP / opt-out**: detected deterministically *before* any model call (`policy.is_opt_out`), cancels queued sends, withholds unreleased replies, and sends one localized acknowledgement under a `FOR UPDATE` row lock.
+- **PII protection**: phones, emails, names, existing addresses, and 5–7 digit pincodes are masked (`[PHONE_1]`, `[PIN_1]`) before any LLM call; `assert_clean()` raises `PIILeak` if anything remains.
+- **Lost TMS responses**: `Executor` commits `status='sent'` before sending, treats timeout/5xx/429 as `UNKNOWN` (never `REJECTED`), and requires a `GET /v1/shipments/{awb}` read-back returning `PRESENT` before marking `confirmed`.
+
+## screenshots
+
+| Overview & Live Flow Preview | Policy & PII Lab (real Python) |
+|---|---|
+| ![Overview](docs/screenshots/overview.png) | ![Policy Lab](docs/screenshots/policy-lab.png) |
+
+| Evaluation Lab (real frozen JSON) | Architecture & 12-State Machine |
+|---|---|
+| ![Eval Lab](docs/screenshots/eval-lab.png) | ![Architecture](docs/screenshots/architecture.png) |
+
+| Brand Configs (G2) |
+|---|
+| ![Brand Configs](docs/screenshots/brand-configs.png) |
+
+## what works and what does not (26 dec)
 
 | area | state |
 |---|---|

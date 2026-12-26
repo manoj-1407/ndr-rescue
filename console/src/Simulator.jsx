@@ -114,14 +114,14 @@ export default function Simulator({ onNotify }) {
           <button className="btn btn-brand" style={{ width: "100%", marginBottom: 14 }} onClick={autoCreate} disabled={creating}>
             <IconZap size={14} /> {creating ? "Provisioning…" : "Auto-Create Sandbox AWB"}
           </button>
-          <form onSubmit={start} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <form onSubmit={start} autoComplete="off" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <label className="field">
               AWB Number
-              <input className="input mono" value={awb} onChange={(e) => setAwb(e.target.value)} placeholder="DLVS..." required />
+              <input className="input mono" name="sim_awb" autoComplete="off" value={awb} onChange={(e) => setAwb(e.target.value)} placeholder="DLVS..." required />
             </label>
             <label className="field">
               TMS API Key
-              <input className="input mono" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="Bearer key" required />
+              <input className="input mono" name="sim_tms_key" type="password" autoComplete="new-password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="Bearer key" required />
             </label>
             <button className="btn btn-ink" type="submit" disabled={busy || !awb.trim() || !apiKey.trim()}>
               {busy && !cid ? "Connecting…" : cid ? "Restart Session" : "Start Conversation"}
