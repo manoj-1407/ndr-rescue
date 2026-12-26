@@ -113,10 +113,14 @@ def test_gemini_and_groq_clients_parse_json_over_httpx():
 
     def fake_gemini(url, **kw):
         assert "key" in kw["params"]
-        return httpx.Response(200, json={
-            "candidates": [{"content": {"parts": [{"text": '{"intent":"reschedule","language":"hinglish","confidence":0.92}'}]}}],
-            "usageMetadata": {"promptTokenCount": 50, "candidatesTokenCount": 20},
-        })
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={
+                "candidates": [{"content": {"parts": [{"text": '{"intent":"reschedule","language":"hinglish","confidence":0.92}'}]}}],
+                "usageMetadata": {"promptTokenCount": 50, "candidatesTokenCount": 20},
+            },
+        )
 
     g = GeminiClient(Secret("g-key"), post=fake_gemini)
     out_g = g.interpret(payload)
@@ -124,10 +128,14 @@ def test_gemini_and_groq_clients_parse_json_over_httpx():
 
     def fake_groq(url, **kw):
         assert kw["headers"]["Authorization"] == "Bearer q-key"
-        return httpx.Response(200, json={
-            "choices": [{"message": {"content": '{"intent":"reschedule","language":"hinglish","confidence":0.9}'}}],
-            "usage": {"prompt_tokens": 40, "completion_tokens": 18},
-        })
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={
+                "choices": [{"message": {"content": '{"intent":"reschedule","language":"hinglish","confidence":0.9}'}}],
+                "usage": {"prompt_tokens": 40, "completion_tokens": 18},
+            },
+        )
 
     q = GroqClient(Secret("q-key"), post=fake_groq)
     out_q = q.interpret(payload)
