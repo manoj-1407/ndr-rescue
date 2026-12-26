@@ -30,7 +30,11 @@ export default function SandboxPage({ onNotify, onOpenSimulator }) {
       onNotify?.("Created sandbox key with 2,000 live NDR events", "ok");
       await loadPage(d.api_key, 1);
     } catch (e) {
-      setError(e.message || "Could not reach TMS sandbox");
+      const msg =
+        e && e.message && e.message !== "Failed to fetch"
+          ? e.message
+          : "TMS sandbox key endpoint (POST /v1/sandbox/tenants) is currently returning 500 — paste an existing sandbox Bearer key and click Load Page 1.";
+      setError(msg);
     } finally {
       setBusy(false);
     }

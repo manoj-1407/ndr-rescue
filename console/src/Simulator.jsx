@@ -51,7 +51,11 @@ export default function Simulator({ onNotify }) {
       setAwb(ndr.awb);
       onNotify?.(`Ready: ${ndr.awb}`, "ok");
     } catch (e) {
-      onNotify?.(e.message || "Sandbox unreachable", "err");
+      const msg =
+        e && e.message && e.message !== "Failed to fetch"
+          ? e.message
+          : "TMS sandbox creation endpoint (POST /v1/sandbox/tenants) is currently returning 500 — paste an existing sandbox key & AWB (e.g. DLV0168100000).";
+      onNotify?.(msg, "err");
     } finally {
       setCreating(false);
     }
