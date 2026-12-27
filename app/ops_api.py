@@ -41,6 +41,11 @@ class Login(BaseModel):
     password: str = Field(min_length=1, repr=False)
 
 
+class Signup(BaseModel):
+    email: str = Field(min_length=3, max_length=180)
+    password: str = Field(min_length=10, max_length=200, repr=False)
+
+
 class Text(BaseModel):
     text: str = Field(min_length=1, max_length=1000)
 
@@ -76,6 +81,35 @@ def login(body: Login, request: Request, response: Response, conn=Depends(get_co
     response.set_cookie(COOKIE, res[0], httponly=True, samesite="strict", secure=request.url.scheme == "https",
                         max_age=int(ops_auth.SESSION_TTL.total_seconds()))
     return {"ok": True}
+
+
+@router.post("/signup", status_code=201)
+def signup(body: Signup, request: Request, response: Response, conn=Depends(get_conn)):
+    """Self-serve operator signup. Each new account gets its own isolated tenant so visitors
+    never see another tenant's cases, brands, or encrypted TMS credentials."""
+    import hashlib
+    import psycopg
+
+    email = body.email.strip().lower()
+    if "@" not in email or "." not in email.split("@")[-1]:
+        raise HTTPException(422, "enter a valid email address")
+    tenant_key = "signup:" + hashlib.sha256(email.encode()).hexdigest()
+    try:
+        tenant_id = repo.ensure_tenant(conn, tenant_key)
+        ops_auth.create_operator(conn, tenant_id, email, body.password)
+        res = ops_auth.login(conn, email, body.password)
+        conn.commit()
+    except ops_auth.WeakPassword:
+        conn.rollback()
+        raise HTTPException(422, "password must be at least 10 characters")
+    except psycopg.errors.UniqueViolation:
+        conn.rollback()
+        raise HTTPException(409, "an account with this email already exists")
+    if res is None:
+        raise HTTPException(500, "could not create session")
+    response.set_cookie(COOKIE, res[0], httponly=True, samesite="strict", secure=request.url.scheme == "https",
+                        max_age=int(ops_auth.SESSION_TTL.total_seconds()))
+    return {"ok": True, "tenant_id": tenant_id}
 
 
 @router.post("/logout")

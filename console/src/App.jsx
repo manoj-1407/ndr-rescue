@@ -447,6 +447,7 @@ function CommandPalette({ actions, onClose }) {
 }
 
 function Login({ onDone }) {
+  const [mode, setMode] = useState("login"); // login | signup
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -457,7 +458,7 @@ function Login({ onDone }) {
     setError("");
     setBusy(true);
     try {
-      await api("/login", { method: "POST", body: { email, password } });
+      await api(mode === "signup" ? "/signup" : "/login", { method: "POST", body: { email, password } });
       onDone();
     } catch (err) {
       setError(err.message);
@@ -469,25 +470,35 @@ function Login({ onDone }) {
   return (
     <div className="workspace-content">
       <div className="card login-card">
-        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 6 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
           <IconBrand size={26} />
           <h1 style={{ fontSize: 22 }}>Ops Console</h1>
         </div>
-        <p className="dim" style={{ margin: "0 0 20px", fontSize: 13 }}>
-          Sign in with your operator account. Protected by Argon2id and login lockout throttling.
+        <div className="story-toggle" style={{ width: "100%", marginBottom: 16 }}>
+          <button type="button" className={mode === "login" ? "active" : ""} style={{ flex: 1 }} onClick={() => { setMode("login"); setError(""); }}>
+            Sign in
+          </button>
+          <button type="button" className={mode === "signup" ? "active" : ""} style={{ flex: 1 }} onClick={() => { setMode("signup"); setError(""); }}>
+            Create account
+          </button>
+        </div>
+        <p className="dim" style={{ margin: "0 0 18px", fontSize: 13 }}>
+          {mode === "signup"
+            ? "Creates your own isolated workspace tenant. Minimum 10-character password (stored as Argon2id)."
+            : "Sign in with your operator account. Protected by Argon2id and login lockout throttling."}
         </p>
         <form onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           <label className="field">
             email
-            <input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" placeholder="ops@dellivery.example" required />
+            <input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" placeholder="you@company.com" required />
           </label>
           <label className="field">
             password
-            <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
+            <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={mode === "signup" ? "new-password" : "current-password"} placeholder={mode === "signup" ? "min 10 characters" : ""} required />
           </label>
           {error && <div role="alert" className="alert-err"><IconAlert size={15} /> {error}</div>}
           <button className="btn btn-brand" type="submit" disabled={busy}>
-            {busy ? "Signing in…" : "sign in"}
+            {busy ? (mode === "signup" ? "Creating…" : "Signing in…") : (mode === "signup" ? "Create account" : "sign in")}
           </button>
         </form>
       </div>

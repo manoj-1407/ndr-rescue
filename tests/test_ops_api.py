@@ -134,3 +134,15 @@ def test_close_only_from_a_state_that_allows_it(world):
     signin(c)
     svc.message(cid, "tomorrow evening"); svc.message(cid, "yes")
     assert c.post(f"/api/ops/cases/{case_id}/close").status_code == 409
+
+
+def test_self_serve_signup_creates_isolated_tenant_and_rejects_duplicates(conn):
+    from app.main import create_app
+
+    c = TestClient(create_app())
+    r = c.post("/api/ops/signup", json={"email": "new@visitor.example", "password": "a-strong-password-1"})
+    assert r.status_code == 201 and r.json()["ok"] is True
+    assert c.get("/api/ops/me").status_code == 200
+    assert c.get("/api/ops/cases").json()["cases"] == []
+    dup = c.post("/api/ops/signup", json={"email": "new@visitor.example", "password": "a-strong-password-2"})
+    assert dup.status_code == 409
